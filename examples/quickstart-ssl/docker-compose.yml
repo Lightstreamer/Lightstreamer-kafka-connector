@@ -45,14 +45,6 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-      KAFKA_SSL_TRUSTSTORE_FILENAME: broker.truststore.p12
-      KAFKA_SSL_TRUSTSTORE_TYPE: PKCS12
-      KAFKA_SSL_TRUSTSTORE_CREDENTIALS: broker_truststore_credentials
-      KAFKA_SSL_KEYSTORE_FILENAME: broker.keystore.p12
-      KAFKA_SSL_KEYSTORE_TYPE: PKCS12
-      KAFKA_SSL_KEYSTORE_CREDENTIALS: broker_keystore_credentials
-      KAFKA_SSL_KEY_CREDENTIALS: broker_key_credentials
-      KAFKA_SSL_CLIENT_AUTH: "required"
       KAFKA_PROCESS_ROLES: 'broker,controller'
       KAFKA_CONTROLLER_QUORUM_VOTERS: '1@broker:29093'
       KAFKA_LISTENERS: 'CLIENT_SSL://broker:29094,CLIENT_SSL_HOST://0.0.0.0:9094,PLAINTEXT://broker:29092,CONTROLLER://broker:29093,PLAINTEXT_HOST://0.0.0.0:9092'
@@ -62,6 +54,15 @@ services:
       KAFKA_REST_HOST_NAME: rest-proxy
       KAFKA_REST_BOOTSTRAP_SERVERS: 'broker:29092'
       KAFKA_REST_LISTENERS: 'http://0.0.0.0:8082'
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: false
+      KAFKA_SSL_TRUSTSTORE_FILENAME: broker.truststore.p12
+      KAFKA_SSL_TRUSTSTORE_TYPE: PKCS12
+      KAFKA_SSL_TRUSTSTORE_CREDENTIALS: broker_truststore_credentials
+      KAFKA_SSL_KEYSTORE_FILENAME: broker.keystore.p12
+      KAFKA_SSL_KEYSTORE_TYPE: PKCS12
+      KAFKA_SSL_KEYSTORE_CREDENTIALS: broker_keystore_credentials
+      KAFKA_SSL_KEY_CREDENTIALS: broker_key_credentials
+      KAFKA_SSL_CLIENT_AUTH: "required"      
     volumes:
       - ./secrets/broker:/etc/kafka/secrets
 
