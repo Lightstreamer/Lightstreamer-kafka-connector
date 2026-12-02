@@ -5,8 +5,8 @@ services:
     container_name: kafka-connector
     image: lightstreamer-kafka-connector:${VERSION}
     depends_on:
-      - broker
-      - producer
+      broker:
+        condition: service_started
     ports:
       - 8080:8080
     volumes:

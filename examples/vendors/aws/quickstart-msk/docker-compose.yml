@@ -4,8 +4,6 @@ services:
   kafka-connector:
     container_name: kafka-connector
     image: lightstreamer-kafka-connector:${VERSION}
-    depends_on:
-      - producer
     ports:
       - 8080:8080
     environment:
