@@ -16,13 +16,19 @@ services:
       init-broker:
         condition: service_completed_successfully
       lightstreamer:
-        condition: service_started
+        condition: service_healthy
     ports:
       - 8083:8083
 
   lightstreamer:
     container_name: lightstreamer
     image: lightstreamer
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/lightstreamer/healthcheck"]
+      interval: 20s
+      timeout: 10s
+      retries: 3
+      start_period: 1m    
     depends_on:
       - broker
     ports:
@@ -53,6 +59,12 @@ services:
     ports:
       - "9092:9092"
       - "8082:8082"
+    healthcheck:
+      test: nc -z localhost 9092 || exit -1
+      interval: 20s
+      timeout: 10s
+      retries: 3
+      start_period: 1m
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT'
@@ -67,9 +79,6 @@ services:
       KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
       KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
       KAFKA_LOG_DIRS: '/tmp/kraft-combined-logs'
-      KAFKA_REST_HOST_NAME: rest-proxy
-      KAFKA_REST_BOOTSTRAP_SERVERS: 'broker:29092'
-      KAFKA_REST_LISTENERS: 'http://0.0.0.0:8082'
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: false
 
   schema-registry:
@@ -92,7 +101,7 @@ services:
       /opt/kafka/bin/kafka-topics.sh --create --topic stocks --if-not-exists --bootstrap-server broker:29092
     depends_on:
         broker:
-            condition: service_started
+            condition: service_healthy
 
 configs:
   producer.properties:
