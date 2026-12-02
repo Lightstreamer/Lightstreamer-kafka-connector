@@ -29,6 +29,12 @@ services:
     ports:
       - "9092:9092"
       - "8082:8082"
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 20s
+      timeout: 10s
+      retries: 3
+      start_period: 1m
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT'
@@ -50,10 +56,9 @@ services:
 
   init-broker:
     container_name: init-broker
-    image: apache/kafka
-    command: |
-      /opt/kafka/bin/kafka-topics.sh --create --topic stocks --if-not-exists --bootstrap-server broker:29092
+    image: confluentinc/cp-kafka:8.4.1
+    command: kafka-topics --create --topic stocks --if-not-exists --bootstrap-server broker:29092
     depends_on:
-        broker:
-            condition: service_started
+      broker:
+        condition: service_healthy
 
