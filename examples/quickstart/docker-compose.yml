@@ -6,7 +6,7 @@ services:
     image: lightstreamer-kafka-connector:${VERSION}
     depends_on:
       init-broker:
-        condition: service_completed_successfully    
+        condition: service_completed_successfully
     ports:
       - 8080:8080
     volumes:
@@ -29,6 +29,12 @@ services:
     ports:
       - "9092:9092"
       - "8082:8082"
+    healthcheck:
+      test: nc -z localhost 9092 || exit -1
+      interval: 20s
+      timeout: 10s
+      retries: 3
+      start_period: 1m
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT'
@@ -54,5 +60,5 @@ services:
     command: |
       /opt/kafka/bin/kafka-topics.sh --create --topic stocks --if-not-exists --bootstrap-server broker:29092
     depends_on:
-        broker:
-            condition: service_started
+      broker:
+        condition: service_healthy
