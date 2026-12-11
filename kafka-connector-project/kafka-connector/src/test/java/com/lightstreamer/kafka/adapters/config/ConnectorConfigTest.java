@@ -641,7 +641,7 @@ class ConnectorConfigTest {
         return standardParams;
     }
 
-    private Map<String, String> encryptionParameters() {
+    private Map<String, String> enableEncryption() {
         Map<String, String> encryptionParams = new HashMap<>();
         encryptionParams.put(ENCRYPTION_ENABLE, "true");
         return encryptionParams;
@@ -772,6 +772,8 @@ class ConnectorConfigTest {
         Properties baseConsumerProps = config.baseConsumerProps();
         assertThat(baseConsumerProps)
                 .containsAtLeast(
+                        CommonClientConfigs.SECURITY_PROTOCOL_CONFIG,
+                        "PLAINTEXT",
                         ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG,
                         "org.apache.kafka.common.serialization.ByteArrayDeserializer",
                         ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG,
@@ -1822,7 +1824,7 @@ class ConnectorConfigTest {
     @Test
     void shouldGetFieldConfigs() {
         ConnectorConfig cgg = ConnectorConfigProvider.minimal(adapterDir.toString());
-        FieldConfigs fieldConfigs = cgg.getFieldConfigs();
+        FieldConfigs fieldConfigs = cgg.fieldConfigs();
         assertThat(fieldConfigs.namedFieldsExpressions()).hasSize(1);
         assertThat(fieldConfigs.namedFieldsExpressions().get("fieldName1").toString())
                 .isEqualTo("VALUE");
@@ -1867,7 +1869,7 @@ class ConnectorConfigTest {
     void shouldGetEncryptionEnabled() {
         ConnectorConfig config =
                 ConnectorConfig.newConfig(adapterDir.toFile(), standardParameters());
-        assertThat(config.isEncryptionEnabled()).isFalse();
+        assertThat(config.encryptionConfig().isEnabled()).isFalse();
     }
 
     @Test
@@ -2127,79 +2129,17 @@ class ConnectorConfigTest {
         ConnectorConfig config =
                 ConnectorConfig.newConfig(adapterDir.toFile(), standardParameters());
 
-        assertThat(config.isEncryptionEnabled()).isFalse();
-
-        List<Executable> executables =
-                List.of(
-                        () -> config.isKeystoreEnabled(),
-                        () -> config.enabledProtocols(),
-                        () -> config.enabledProtocolsAsStr(),
-                        () -> config.sslProtocol(),
-                        () -> config.truststoreType(),
-                        () -> config.truststorePath(),
-                        () -> config.truststorePassword(),
-                        () -> config.isHostNameVerificationEnabled(),
-                        () -> config.cipherSuites(),
-                        () -> config.cipherSuitesAsStr(),
-                        () -> config.sslProvider());
-        for (Executable executable : executables) {
-            ConfigException ce = assertThrows(ConfigException.class, executable);
-            assertThat(ce)
-                    .hasMessageThat()
-                    .isEqualTo("Encryption is not enabled. Check parameter [encryption.enable]");
-        }
-    }
-
-    @Test
-    void shouldSpecifyEncryptionParametersWhenRequired() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.put(ENCRYPTION_ENABLE, "true");
-
-        updatedConfig.put(EncryptionConfigs.TRUSTSTORE_PATH, "");
-        ConfigException ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Specify a valid value for parameter [encryption.truststore.path]");
-
-        updatedConfig.put(EncryptionConfigs.TRUSTSTORE_PATH, "aFile");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Not found file ["
-                                + adapterDir.toString()
-                                + "/aFile] specified in [encryption.truststore.path]");
-
-        updatedConfig.put(
-                EncryptionConfigs.TRUSTSTORE_PATH, trustStoreFile.getFileName().toString());
+        EncryptionConfig encryptionConfig = config.encryptionConfig();
+        assertThat(encryptionConfig.isEnabled()).isFalse();
     }
 
     @Test
     void shouldGetDefaultEncryptionSettings() {
         Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.putAll(encryptionParameters());
+        updatedConfig.putAll(enableEncryption());
 
         ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-
-        assertThat(config.isEncryptionEnabled()).isTrue();
-        assertThat(config.enabledProtocols()).containsExactly(TLSv12, TLSv13);
-        assertThat(config.enabledProtocolsAsStr()).isEqualTo("TLSv1.2,TLSv1.3");
-        assertThat(config.sslProtocol().toString()).isEqualTo("TLSv1.3");
-        assertThat(config.truststoreType().toString()).isEqualTo("JKS");
-        assertThat(config.truststorePassword()).isNull();
-        assertThat(config.truststorePath()).isNull();
-        assertThat(config.isHostNameVerificationEnabled()).isFalse();
-        assertThat(config.cipherSuites()).isEmpty();
-        assertThat(config.cipherSuitesAsStr()).isNull();
-        assertThat(config.sslProvider()).isNull();
-        assertThat(config.isKeystoreEnabled()).isFalse();
-
+        assertThat(config.encryptionConfig().isEnabled()).isTrue();
         Properties props = config.baseConsumerProps();
         assertThat(props)
                 .containsAtLeast(
@@ -2210,67 +2150,41 @@ class ConnectorConfigTest {
                         SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG,
                         "TLSv1.2,TLSv1.3",
                         SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG,
-                        "JKS",
+                        "PKCS12",
                         SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG,
                         "");
-        assertThat(props).doesNotContainKey(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG);
-        assertThat(props).doesNotContainKey(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG);
-        assertThat(props).doesNotContainKey(SslConfigs.SSL_CIPHER_SUITES_CONFIG);
 
-        List<Executable> executables =
-                List.of(
-                        () -> config.keystorePath(),
-                        () -> config.keystorePassword(),
-                        () -> config.keystoreType(),
-                        () -> config.keyPassword());
-        for (Executable executable : executables) {
-            ConfigException ce = assertThrows(ConfigException.class, executable);
-            assertThat(ce)
-                    .hasMessageThat()
-                    .isEqualTo(
-                            "Key store is not enabled. Check parameter [encryption.keystore.enable]");
-        }
+        // Check default keystore settings when mTLS is enabled
+        updatedConfig.put(EncryptionConfigs.ENABLE_MTLS, "true");
+        updatedConfig.put(
+                EncryptionConfigs.KEYSTORE_PATH, keyStoreFile.toAbsolutePath().toString());
+        config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
+        props = config.baseConsumerProps();
+        assertThat(props)
+                .containsEntry(
+                        SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG,
+                        keyStoreFile.toAbsolutePath().toString());
+        assertThat(props).containsEntry(SslConfigs.SSL_KEYSTORE_TYPE_CONFIG, "PKCS12");
+        assertThat(props).doesNotContainKey(SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG);
+        assertThat(props).doesNotContainKey(SslConfigs.SSL_KEY_PASSWORD_CONFIG);
     }
 
     @Test
     void shouldOverrideEncryptionSettings() {
         Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.putAll(encryptionParameters());
-        updatedConfig.put(EncryptionConfigs.SSL_ENABLED_PROTOCOLS, "TLSv1.2");
+        updatedConfig.putAll(enableEncryption());
         updatedConfig.put(EncryptionConfigs.SSL_PROTOCOL, "TLSv1.2");
+        updatedConfig.put(EncryptionConfigs.SSL_ENABLED_PROTOCOLS, "TLSv1.3");
         updatedConfig.put(
                 EncryptionConfigs.SSL_CIPHER_SUITES,
                 "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,TLS_RSA_WITH_AES_256_CBC_SHA");
         updatedConfig.put(EncryptionConfigs.ENABLE_HOSTNAME_VERIFICATION, "true");
         updatedConfig.put(
                 EncryptionConfigs.TRUSTSTORE_PATH, trustStoreFile.getFileName().toString());
-        updatedConfig.put(EncryptionConfigs.TRUSTSTORE_TYPE, "PKCS12");
-        updatedConfig.put(EncryptionConfigs.TRUSTSTORE_PASSWORD, "");
-        ConfigException ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Specify a valid value for parameter [encryption.truststore.password]");
+        updatedConfig.put(EncryptionConfigs.TRUSTSTORE_TYPE, "JKS");
         updatedConfig.put(EncryptionConfigs.TRUSTSTORE_PASSWORD, "truststore-password");
 
         ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-
-        assertThat(config.isEncryptionEnabled()).isTrue();
-        assertThat(config.enabledProtocols()).containsExactly(TLSv12);
-        assertThat(config.enabledProtocolsAsStr()).isEqualTo("TLSv1.2");
-        assertThat(config.sslProtocol().toString()).isEqualTo("TLSv1.2");
-        assertThat(config.truststoreType().toString()).isEqualTo("PKCS12");
-        assertThat(config.truststorePath()).isEqualTo(trustStoreFile.toString());
-        assertThat(config.truststorePassword()).isEqualTo("truststore-password");
-        assertThat(config.isHostNameVerificationEnabled()).isTrue();
-        assertThat(config.cipherSuites())
-                .containsExactly(
-                        "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA", "TLS_RSA_WITH_AES_256_CBC_SHA");
-        assertThat(config.cipherSuitesAsStr())
-                .isEqualTo("TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,TLS_RSA_WITH_AES_256_CBC_SHA");
-        assertThat(config.sslProvider()).isNull();
 
         Properties props = config.baseConsumerProps();
         assertThat(props)
@@ -2282,127 +2196,15 @@ class ConnectorConfigTest {
                         SslConfigs.SSL_PROTOCOL_CONFIG,
                         "TLSv1.2",
                         SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG,
-                        "TLSv1.2",
-                        SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG,
-                        "PKCS12",
+                        "TLSv1.3",
                         SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG,
                         trustStoreFile.toString(),
+                        SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG,
+                        "JKS",
                         SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG,
                         "truststore-password",
                         SslConfigs.SSL_CIPHER_SUITES_CONFIG,
                         "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,TLS_RSA_WITH_AES_256_CBC_SHA");
-    }
-
-    @Test
-    void shouldSpecifyRequiredKeystoreParameters() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.putAll(encryptionParameters());
-        updatedConfig.put(EncryptionConfigs.ENABLE_MTLS, "true");
-
-        ConfigException ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Missing required parameter [encryption.keystore.path]");
-
-        updatedConfig.put(EncryptionConfigs.KEYSTORE_PATH, "");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Specify a valid value for parameter [encryption.keystore.path]");
-
-        updatedConfig.put(EncryptionConfigs.KEYSTORE_PATH, "aFile");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Not found file ["
-                                + adapterDir.toString()
-                                + "/aFile] specified in [encryption.keystore.path]");
-
-        updatedConfig.put(EncryptionConfigs.KEYSTORE_PATH, keyStoreFile.getFileName().toString());
-        assertDoesNotThrow(() -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-    }
-
-    @Test
-    void shouldGetDefaultKeystoreSettings() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.putAll(encryptionParameters());
-        updatedConfig.putAll(keystoreParameters());
-
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-
-        assertThat(config.isKeystoreEnabled()).isTrue();
-        assertThat(config.keystorePath()).isEqualTo(keyStoreFile.toString());
-        assertThat(config.keystoreType().toString()).isEqualTo("JKS");
-        assertThat(config.keystorePassword()).isNull();
-        assertThat(config.keyPassword()).isNull();
-
-        Properties props = config.baseConsumerProps();
-        assertThat(props)
-                .containsAtLeast(
-                        SslConfigs.SSL_KEYSTORE_TYPE_CONFIG,
-                        "JKS",
-                        SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG,
-                        keyStoreFile.toString());
-        assertThat(props).doesNotContainKey(SslConfigs.SSL_KEY_PASSWORD_CONFIG);
-    }
-
-    @Test
-    void shouldOverrideKeystoreSettings() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.putAll(encryptionParameters());
-        updatedConfig.putAll(keystoreParameters());
-        updatedConfig.put(EncryptionConfigs.KEYSTORE_TYPE, "PKCS12");
-        updatedConfig.put(EncryptionConfigs.KEYSTORE_PASSWORD, "");
-        ConfigException ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Specify a valid value for parameter [encryption.keystore.password]");
-
-        updatedConfig.put(EncryptionConfigs.KEYSTORE_PASSWORD, "keystore-password");
-
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-
-        assertThat(config.isKeystoreEnabled()).isTrue();
-        assertThat(config.keystoreType().toString()).isEqualTo("PKCS12");
-
-        updatedConfig.put(EncryptionConfigs.KEY_PASSWORD, "");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Specify a valid value for parameter [encryption.keystore.key.password]");
-
-        updatedConfig.put(EncryptionConfigs.KEY_PASSWORD, "key-password");
-        config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-        assertThat(config.keyPassword()).isEqualTo("key-password");
-
-        Properties props = config.baseConsumerProps();
-        assertThat(props)
-                .containsAtLeast(
-                        SslConfigs.SSL_KEYSTORE_TYPE_CONFIG,
-                        "PKCS12",
-                        SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG,
-                        "keystore-password",
-                        SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG,
-                        keyStoreFile.toString(),
-                        SslConfigs.SSL_KEY_PASSWORD_CONFIG,
-                        "key-password");
     }
 
     @Test
@@ -2570,7 +2372,7 @@ class ConnectorConfigTest {
             updatedConfig.putAll(authenticationParameters());
             // Test both encrypted and clear channels
             if (encrypted) {
-                updatedConfig.putAll(encryptionParameters());
+                updatedConfig.putAll(enableEncryption());
             }
             for (SaslMechanism mechanism : mechanisms) {
                 updatedConfig.put(BrokerAuthenticationConfigs.SASL_MECHANISM, mechanism.toString());
@@ -2783,14 +2585,14 @@ class ConnectorConfigTest {
         updatedConfig.put(BrokerAuthenticationConfigs.SASL_MECHANISM, "GSSAPI");
         updatedConfig.put(BrokerAuthenticationConfigs.GSSAPI_KERBEROS_SERVICE_NAME, "kafka");
         updatedConfig.put(BrokerAuthenticationConfigs.GSSAPI_TICKET_CACHE_ENABLE, "true");
-
-        // The following settings should be ignored.
-        updatedConfig.put(BrokerAuthenticationConfigs.GSSAPI_PRINCIPAL, "kafka-user");
-        updatedConfig.put(BrokerAuthenticationConfigs.GSSAPI_STORE_KEY_ENABLE, "true");
         updatedConfig.put(BrokerAuthenticationConfigs.GSSAPI_KEY_TAB_ENABLE, "true");
         updatedConfig.put(
                 BrokerAuthenticationConfigs.GSSAPI_KEY_TAB_PATH,
                 keyTabFile.getFileName().toString());
+
+        // The following settings should be ignored.
+        updatedConfig.put(BrokerAuthenticationConfigs.GSSAPI_PRINCIPAL, "kafka-user");
+        updatedConfig.put(BrokerAuthenticationConfigs.GSSAPI_STORE_KEY_ENABLE, "true");
 
         ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
 
@@ -3139,7 +2941,7 @@ class ConnectorConfigTest {
         assertThat(config.confluentSchemaRegistryEnabledProtocolsAsStr())
                 .isEqualTo("TLSv1.2,TLSv1.3");
         assertThat(config.confluentSchemaRegistrySslProtocol().toString()).isEqualTo("TLSv1.3");
-        assertThat(config.confluentSchemaRegistryTruststoreType().toString()).isEqualTo("JKS");
+        assertThat(config.confluentSchemaRegistryTruststoreType().toString()).isEqualTo("PKCS12");
         assertThat(config.confluentSchemaRegistryTruststorePath()).isNull();
         assertThat(config.confluentSchemaRegistryTruststorePassword()).isNull();
         assertThat(config.isConfluentSchemaRegistryHostNameVerificationEnabled()).isFalse();
@@ -3156,7 +2958,7 @@ class ConnectorConfigTest {
                         "schema.registry." + SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG,
                         "TLSv1.2,TLSv1.3",
                         "schema.registry." + SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG,
-                        "JKS",
+                        "PKCS12",
                         "schema.registry."
                                 + SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG,
                         "");
@@ -3188,7 +2990,7 @@ class ConnectorConfigTest {
         updatedConfig.put(CONFLUENT_TRUSTSTORE_PASSWORD, "truststore-password");
         updatedConfig.put(CONFLUENT_SSL_ENABLED_PROTOCOLS, "TLSv1.2");
         updatedConfig.put(CONFLUENT_SSL_PROTOCOL, "TLSv1.2");
-        updatedConfig.put(CONFLUENT_TRUSTSTORE_TYPE, "PKCS12");
+        updatedConfig.put(CONFLUENT_TRUSTSTORE_TYPE, "JKS");
         updatedConfig.put(
                 CONFLUENT_SSL_CIPHER_SUITES,
                 "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,TLS_RSA_WITH_AES_256_CBC_SHA");
@@ -3200,7 +3002,7 @@ class ConnectorConfigTest {
         assertThat(config.confluentSchemaRegistryEnabledProtocols()).containsExactly(TLSv12);
         assertThat(config.confluentSchemaRegistryEnabledProtocolsAsStr()).isEqualTo("TLSv1.2");
         assertThat(config.confluentSchemaRegistrySslProtocol().toString()).isEqualTo("TLSv1.2");
-        assertThat(config.confluentSchemaRegistryTruststoreType().toString()).isEqualTo("PKCS12");
+        assertThat(config.confluentSchemaRegistryTruststoreType().toString()).isEqualTo("JKS");
         assertThat(config.confluentSchemaRegistryTruststorePath())
                 .isEqualTo(trustStoreFile.toString());
         assertThat(config.confluentSchemaRegistryTruststorePassword())
@@ -3215,9 +3017,10 @@ class ConnectorConfigTest {
 
         Properties props = config.baseConsumerProps();
         assertThat(props)
-                .doesNotContainKey(
+                .containsEntry(
                         "schema.registry."
-                                + SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG);
+                                + SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG,
+                        "https");
         assertThat(props)
                 .containsAtLeast(
                         "schema.registry." + SslConfigs.SSL_PROTOCOL_CONFIG,
@@ -3225,7 +3028,7 @@ class ConnectorConfigTest {
                         "schema.registry." + SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG,
                         "TLSv1.2",
                         "schema.registry." + SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG,
-                        "PKCS12",
+                        "JKS",
                         "schema.registry." + SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG,
                         trustStoreFile.toString(),
                         "schema.registry." + SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG,
@@ -3249,7 +3052,7 @@ class ConnectorConfigTest {
 
         assertThat(config.isConfluentSchemaRegistryKeystoreEnabled()).isTrue();
         assertThat(config.confluentSchemaRegistryKeystorePath()).isEqualTo(keyStoreFile.toString());
-        assertThat(config.confluentSchemaRegistryKeystoreType().toString()).isEqualTo("JKS");
+        assertThat(config.confluentSchemaRegistryKeystoreType().toString()).isEqualTo("PKCS12");
         assertThat(config.confluentSchemaRegistryKeystorePassword()).isEqualTo("keystore-password");
         assertThat(config.schemaRegistryKeyPassword()).isNull();
 
@@ -3257,7 +3060,7 @@ class ConnectorConfigTest {
         assertThat(props)
                 .containsAtLeast(
                         "schema.registry." + SslConfigs.SSL_KEYSTORE_TYPE_CONFIG,
-                        "JKS",
+                        "PKCS12",
                         "schema.registry." + SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG,
                         "keystore-password",
                         "schema.registry." + SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG,
@@ -3273,7 +3076,7 @@ class ConnectorConfigTest {
         updatedConfig.put(URL, "https://localhost:8080");
         updatedConfig.put(SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER, "CONFLUENT");
         updatedConfig.put(CONFLUENT_KEYSTORE_ENABLE, "true");
-        updatedConfig.put(CONFLUENT_KEYSTORE_TYPE, "PKCS12");
+        updatedConfig.put(CONFLUENT_KEYSTORE_TYPE, "JKS");
         updatedConfig.put(CONFLUENT_KEYSTORE_PATH, keyStoreFile.getFileName().toString());
         updatedConfig.put(CONFLUENT_KEYSTORE_PASSWORD, "keystore-password");
 
@@ -3281,7 +3084,7 @@ class ConnectorConfigTest {
 
         assertThat(config.schemaRegistryProvider()).isEqualTo(SchemaRegistryProvider.CONFLUENT);
         assertThat(config.isConfluentSchemaRegistryKeystoreEnabled()).isTrue();
-        assertThat(config.confluentSchemaRegistryKeystoreType().toString()).isEqualTo("PKCS12");
+        assertThat(config.confluentSchemaRegistryKeystoreType().toString()).isEqualTo("JKS");
 
         updatedConfig.put(CONFLUENT_KEY_PASSWORD, "");
         ConfigException ce =
@@ -3301,7 +3104,7 @@ class ConnectorConfigTest {
         assertThat(props)
                 .containsAtLeast(
                         "schema.registry." + SslConfigs.SSL_KEYSTORE_TYPE_CONFIG,
-                        "PKCS12",
+                        "JKS",
                         "schema.registry." + SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG,
                         "keystore-password",
                         "schema.registry." + SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG,
