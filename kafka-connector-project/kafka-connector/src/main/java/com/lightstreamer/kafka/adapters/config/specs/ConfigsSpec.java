@@ -350,7 +350,7 @@ public class ConfigsSpec {
         }
 
         public EnablingKey newNameSpaced(String ns) {
-            return new EnablingKey(key().map(k -> ns + "." + k).toList());
+            return new EnablingKey(key().map(k -> namespaced(ns, k)).toList());
         }
 
         public String toString() {
@@ -493,7 +493,7 @@ public class ConfigsSpec {
         }
 
         private void validate(String key, String paramValue) {
-            if (!type.validate(paramValue)) {
+            if (!type().validate(paramValue)) {
                 throw new ConfigException(type().formatErrorMessage(key, paramValue));
             }
         }
@@ -618,7 +618,12 @@ public class ConfigsSpec {
     private static record ChildSpec(
             EnablingKey enablingKey,
             ConfigsSpec spec,
-            BiFunction<Map<String, String>, String, Boolean> evalStrategy) {}
+            BiFunction<Map<String, String>, String, Boolean> evalStrategy) {
+
+        EnablingKey enablingKey(String nameSpace) {
+            return enablingKey.newNameSpaced(nameSpace);
+        }
+    }
 
     public static Optional<String> extractInfix(ConfParameter param, String entry) {
         final Optional<String> EMPTY = Optional.empty();
@@ -682,6 +687,33 @@ public class ConfigsSpec {
         }
     }
 
+    private ConfigsSpec(ConfigsSpec from, String nameSpace) {
+        this.name = from.name;
+        from.paramSpec.forEach(
+                (name, confParameter) -> {
+                    ConfParameter p =
+                            new ConfParameter(
+                                    namespaced(nameSpace, confParameter.name()),
+                                    confParameter.required(),
+                                    confParameter.multiple(),
+                                    confParameter.suffix(),
+                                    confParameter.type(),
+                                    confParameter.mutable(),
+                                    confParameter.defaultHolder());
+                    add(p);
+                });
+        for (ChildSpec childSpec : from.specChildren) {
+            withChildConfigs(
+                    new ConfigsSpec(childSpec.spec(), nameSpace),
+                    childSpec.evalStrategy(),
+                    childSpec.enablingKey(nameSpace));
+        }
+    }
+
+    public ConfigsSpec withNamespace(String nameSpace) {
+        return new ConfigsSpec(this, nameSpace);
+    }
+
     public ConfigsSpec withChildConfigs(ConfigsSpec childConfigSpec) {
         for (ConfParameter cp : childConfigSpec.paramSpec.values()) {
             add(
@@ -701,28 +733,10 @@ public class ConfigsSpec {
         return this;
     }
 
-    public ConfigsSpec newSpecWithNameSpace(String nameSpace) {
-        ConfigsSpec newSpec = new ConfigsSpec(name);
-        for (ConfParameter cp : paramSpec.values()) {
-            newSpec.add(
-                    new ConfParameter(
-                            nameSpace + "." + cp.name(),
-                            cp.required(),
-                            cp.multiple(),
-                            cp.suffix(),
-                            cp.type(),
-                            cp.mutable(),
-                            cp.defaultHolder()));
-        }
-        for (ChildSpec childSpec : specChildren) {
-            ConfigsSpec spec = childSpec.spec();
-            newSpec.withChildConfigs(
-                    spec.newSpecWithNameSpace(nameSpace),
-                    childSpec.evalStrategy(),
-                    childSpec.enablingKey().newNameSpaced(nameSpace));
-        }
-
-        return newSpec;
+    public static String namespaced(String namespace, String key) {
+        String ns = Objects.toString(namespace, "");
+        ns = ns.isBlank() ? "" : ns + ".";
+        return ns + key;
     }
 
     @Override
@@ -747,9 +761,6 @@ public class ConfigsSpec {
             Type type,
             boolean mutable,
             DefaultHolder<String> defaultValue) {
-        // paramSpec.put(
-        //         name,
-        //         new ConfParameter(name, required, multiple, null, type, mutable, defaultValue));
         add(new ConfParameter(name, required, multiple, null, type, mutable, defaultValue));
         return this;
     }
@@ -760,19 +771,11 @@ public class ConfigsSpec {
             boolean multiple,
             Type type,
             DefaultHolder<String> defaultValue) {
-        // paramSpec.put(
-        //         name, new ConfParameter(name, required, multiple, null, type, true,
-        // defaultValue));
         add(new ConfParameter(name, required, multiple, null, type, true, defaultValue));
         return this;
     }
 
     public ConfigsSpec add(String name, boolean required, boolean multiple, Type type) {
-        // paramSpec.put(
-        //         name,
-        //         new ConfParameter(
-        //                 name, required, multiple, null, type, true,
-        // DefaultHolder.defaultNull()));
         add(
                 new ConfParameter(
                         name, required, multiple, null, type, true, DefaultHolder.defaultNull()));
@@ -781,11 +784,6 @@ public class ConfigsSpec {
 
     public ConfigsSpec add(
             String name, boolean required, boolean multiple, String suffix, Type type) {
-        // paramSpec.put(
-        //         name,
-        //         new ConfParameter(
-        //                 name, required, multiple, suffix, type, true,
-        // DefaultHolder.defaultNull()));
         add(
                 new ConfParameter(
                         name, required, multiple, suffix, type, true, DefaultHolder.defaultNull()));
@@ -793,10 +791,6 @@ public class ConfigsSpec {
     }
 
     public ConfigsSpec add(String name, boolean required, Type type) {
-        // paramSpec.put(
-        //         name,
-        //         new ConfParameter(
-        //                 name, required, false, null, type, true, DefaultHolder.defaultNull()));
         add(
                 new ConfParameter(
                         name, required, false, null, type, true, DefaultHolder.defaultNull()));
@@ -804,10 +798,6 @@ public class ConfigsSpec {
     }
 
     public ConfigsSpec add(String name, Type type) {
-        // paramSpec.put(
-        //         name,
-        //         new ConfParameter(
-        //                 name, true, false, null, type, true, DefaultHolder.defaultNull()));
         add(new ConfParameter(name, true, false, null, type, true, DefaultHolder.defaultNull()));
         return this;
     }
@@ -867,6 +857,23 @@ public class ConfigsSpec {
 
         // No parameter found
         return null;
+    }
+
+    public void dump() {
+        dumpWithTab("", 0);
+    }
+
+    private void dumpWithTab(String head, int level) {
+        String newHead = head + " ".repeat(level * 3);
+        String indent = String.format("%s├──", newHead);
+        for (ConfParameter param : paramSpec.values()) {
+            System.out.println(indent + " " + param.name() + "(" + level + ")");
+        }
+
+        for (ChildSpec child : specChildren) {
+            System.out.println(newHead + "└── " + child.spec().name);
+            child.spec().dumpWithTab(newHead, level + 1);
+        }
     }
 
     private ConfParameter lookUpParameter(String name) {
