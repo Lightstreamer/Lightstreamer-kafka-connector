@@ -206,6 +206,15 @@ class BrokerAuthenticationConfigsTest {
         assertThat(awsMskIamStsRegion.type()).isEqualTo(TEXT);
     }
 
+    static AuthenticationConfig authenticationConfig(
+            TestConfig config, String enableKey, String namespace) {
+        if (namespace.isEmpty()) {
+            // This enforces code coverage for the constructor without a namespace
+            return new AuthenticationConfig(config, enableKey);
+        }
+        return new AuthenticationConfig(config, enableKey, namespace);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
     void shouldNotAccessToAuthenticationSettings(String namespace) {
@@ -218,8 +227,10 @@ class BrokerAuthenticationConfigsTest {
 
         configSpec.dump();
         AuthenticationConfig config =
-                new AuthenticationConfig(
-                        new TestConfig(configSpec, Map.of(AUTH_ENABLE, "false")), AUTH_ENABLE);
+                authenticationConfig(
+                        new TestConfig(configSpec, Map.of(AUTH_ENABLE, "false")),
+                        AUTH_ENABLE,
+                        namespace);
         assertThat(config.isEnabled()).isEqualTo(false);
     }
 
@@ -240,8 +251,10 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig), AUTH_ENABLE));
+                                authenticationConfig(
+                                        new TestConfig(configSpec, updatedConfig),
+                                        AUTH_ENABLE,
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
@@ -256,7 +269,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -269,7 +282,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -285,7 +298,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -298,7 +311,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -312,7 +325,7 @@ class BrokerAuthenticationConfigsTest {
         updatedConfig.put(namespaced(namespace, PASSWORD), "password");
         assertDoesNotThrow(
                 () ->
-                        new AuthenticationConfig(
+                        authenticationConfig(
                                 new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace));
     }
 
@@ -343,7 +356,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -356,7 +369,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -372,7 +385,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -385,7 +398,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -399,7 +412,7 @@ class BrokerAuthenticationConfigsTest {
         updatedConfig.put(namespaced(namespace, PASSWORD), "password");
         assertDoesNotThrow(
                 () ->
-                        new AuthenticationConfig(
+                        authenticationConfig(
                                 new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace));
     }
 
@@ -419,7 +432,7 @@ class BrokerAuthenticationConfigsTest {
                                 BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
 
         AuthenticationConfig config =
-                new AuthenticationConfig(
+                authenticationConfig(
                         new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
 
         Properties properties = config.properties();
@@ -457,7 +470,7 @@ class BrokerAuthenticationConfigsTest {
                                         BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
 
                 AuthenticationConfig config =
-                        new AuthenticationConfig(
+                        authenticationConfig(
                                 new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
 
                 assertThat(config.isEnabled()).isTrue();
@@ -493,7 +506,7 @@ class BrokerAuthenticationConfigsTest {
                                 BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
 
         AuthenticationConfig config =
-                new AuthenticationConfig(
+                authenticationConfig(
                         new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
 
         assertThat(config.isEnabled()).isTrue();
@@ -516,8 +529,10 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig), AUTH_ENABLE));
+                                authenticationConfig(
+                                        new TestConfig(configSpec, updatedConfig),
+                                        AUTH_ENABLE,
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
@@ -529,7 +544,7 @@ class BrokerAuthenticationConfigsTest {
                 namespaced(namespace, AWS_MSK_IAM_CREDENTIAL_PROFILE_NAME), "profileName");
 
         config =
-                new AuthenticationConfig(
+                authenticationConfig(
                         new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
         assertThat(config.isEnabled()).isTrue();
         // assertThat(config.authenticationMechanism()).isEqualTo(SaslMechanism.AWS_MSK_IAM);
@@ -552,7 +567,7 @@ class BrokerAuthenticationConfigsTest {
                 "arn:aws:iam::123456789012:role/roleName");
 
         config =
-                new AuthenticationConfig(
+                authenticationConfig(
                         new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
         assertThat(config.properties())
                 .containsExactly(
@@ -567,7 +582,7 @@ class BrokerAuthenticationConfigsTest {
 
         updatedConfig.put(namespaced(namespace, AWS_MSK_IAM_ROLE_SESSION_NAME), "sessionName");
         config =
-                new AuthenticationConfig(
+                authenticationConfig(
                         new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
         assertThat(config.properties())
                 .containsExactly(
@@ -582,7 +597,7 @@ class BrokerAuthenticationConfigsTest {
 
         updatedConfig.put(namespaced(namespace, AWS_MSK_IAM_STS_REGION), "us-west-2");
         config =
-                new AuthenticationConfig(
+                authenticationConfig(
                         new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
         assertThat(config.properties())
                 .containsExactly(
@@ -614,7 +629,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -630,7 +645,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -646,7 +661,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -662,7 +677,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         namespace));
@@ -676,7 +691,7 @@ class BrokerAuthenticationConfigsTest {
         updatedConfig.put(namespaced(namespace, GSSAPI_PRINCIPAL), "kafka-user");
         assertDoesNotThrow(
                 () ->
-                        new AuthenticationConfig(
+                        authenticationConfig(
                                 new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace));
     }
 
@@ -697,7 +712,7 @@ class BrokerAuthenticationConfigsTest {
                                 BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
 
         AuthenticationConfig config =
-                new AuthenticationConfig(
+                authenticationConfig(
                         new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
 
         Properties props = config.properties();
@@ -731,8 +746,7 @@ class BrokerAuthenticationConfigsTest {
                         .withEnabledChildConfigs(BrokerAuthenticationConfigs.spec(ns), AUTH_ENABLE);
 
         AuthenticationConfig config =
-                new AuthenticationConfig(
-                        new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, ns);
+                authenticationConfig(new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, ns);
 
         Properties props = config.properties();
         assertThat(props)
@@ -770,8 +784,7 @@ class BrokerAuthenticationConfigsTest {
                         .withEnabledChildConfigs(BrokerAuthenticationConfigs.spec(ns), AUTH_ENABLE);
 
         AuthenticationConfig config =
-                new AuthenticationConfig(
-                        new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, ns);
+                authenticationConfig(new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, ns);
 
         Properties props = config.properties();
         assertThat(props)
@@ -804,7 +817,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         ns));
@@ -818,7 +831,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         ns));
@@ -833,7 +846,7 @@ class BrokerAuthenticationConfigsTest {
                 namespaced(ns, GSSAPI_KEY_TAB_PATH), keyTabFile.toAbsolutePath().toString());
         assertDoesNotThrow(
                 () ->
-                        new AuthenticationConfig(
+                        authenticationConfig(
                                 new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, ns));
     }
 
@@ -857,7 +870,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         ns));
@@ -871,7 +884,7 @@ class BrokerAuthenticationConfigsTest {
                 assertThrows(
                         ConfigException.class,
                         () ->
-                                new AuthenticationConfig(
+                                authenticationConfig(
                                         new TestConfig(configSpec, updatedConfig),
                                         AUTH_ENABLE,
                                         ns));
@@ -886,7 +899,7 @@ class BrokerAuthenticationConfigsTest {
                 namespaced(ns, GSSAPI_KEY_TAB_PATH), keyTabFile.toAbsolutePath().toString());
         assertDoesNotThrow(
                 () ->
-                        new AuthenticationConfig(
+                        authenticationConfig(
                                 new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, ns));
     }
 }
