@@ -21,6 +21,7 @@ import static com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SchemaRe
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType.BOOL;
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType.TEXT;
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.DefaultHolder.defaultValue;
+import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.namespaced;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lightstreamer.kafka.adapters.commons.NonNullKeyProperties;
@@ -100,91 +101,61 @@ public class SchemaRegistryConfigs {
     public static final String AZURE_CLIENT_ID = ans("client.id");
     public static final String AZURE_CLIENT_SECRET = ans("client.secret");
 
-    private static ConfigsSpec CONFIG_SPEC;
-
-    static {
-        CONFIG_SPEC =
-                new ConfigsSpec("schemaRegistry")
-                        .add(URL, true, false, ConfType.URL)
-                        .add(
-                                SCHEMA_REGISTRY_PROVIDER,
-                                true,
-                                false,
-                                ConfType.SCHEMA_REGISTRY_PROVIDER,
-                                defaultValue(DEFAULT_SCHEMA_REGISTRY_PROVIDER.toString()))
-                        .withEnabledChildConfigs(
-                                new ConfigsSpec("confluent")
-                                        .add(
-                                                CONFLUENT_URL,
-                                                true,
-                                                false,
-                                                ConfType.URL,
-                                                defaultValue(sourceParams -> sourceParams.get(URL)))
-                                        .add(
-                                                CONFLUENT_ENABLE_BASIC_AUTHENTICATION,
-                                                false,
-                                                false,
-                                                BOOL,
-                                                defaultValue("false"))
-                                        .withEnabledChildConfigs(
-                                                new ConfigsSpec("basicAuthentication")
-                                                        .add(
-                                                                CONFLUENT_BASIC_AUTHENTICATION_USER_NAME,
-                                                                true,
-                                                                false,
-                                                                TEXT)
-                                                        .add(
-                                                                CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD,
-                                                                true,
-                                                                false,
-                                                                TEXT),
-                                                CONFLUENT_ENABLE_BASIC_AUTHENTICATION)
-                                        .withEnabledChildConfigs(
-                                                TlsConfigs.spec()
-                                                        .newSpecWithNameSpace(
-                                                                CONFLUENT_ENCRYPTION_NAME_SPACE),
-                                                (map, key) -> {
-                                                    return map.get(key).startsWith("https://");
-                                                },
-                                                CONFLUENT_URL),
-                                (map, key) ->
-                                        SchemaRegistryProvider.CONFLUENT.equals(
-                                                schemaRegistryProvider(map, key)),
-                                SCHEMA_REGISTRY_PROVIDER)
-                        .withEnabledChildConfigs(
-                                new ConfigsSpec("azureCredentials")
-                                        .add(AZURE_TENANT_ID, true, false, TEXT)
-                                        .add(AZURE_CLIENT_ID, true, false, TEXT)
-                                        .add(AZURE_CLIENT_SECRET, true, false, TEXT),
-                                (map, key) ->
-                                        SchemaRegistryProvider.AZURE.equals(
-                                                schemaRegistryProvider(map, key)),
-                                SCHEMA_REGISTRY_PROVIDER);
-    }
-
-    static SchemaRegistryProvider schemaRegistryProvider(Map<String, String> configs, String key) {
-        return SchemaRegistryProvider.valueOf(
-                configs.getOrDefault(key, DEFAULT_SCHEMA_REGISTRY_PROVIDER.toString()));
-    }
-
-    static String ns(String key) {
-        return NAME_SPACE + "." + key;
-    }
-
-    static String cens(String key) {
-        return CONFLUENT_ENCRYPTION_NAME_SPACE + "." + key;
-    }
-
-    static String cns(String key) {
-        return CONFLUENT_NAME_SPACE + "." + key;
-    }
-
-    static String ans(String key) {
-        return AZURE_NAME_SPACE + "." + key;
-    }
-
     static ConfigsSpec spec() {
-        return CONFIG_SPEC;
+        return new ConfigsSpec("schemaRegistry")
+                .add(URL, true, false, ConfType.URL)
+                .add(
+                        SCHEMA_REGISTRY_PROVIDER,
+                        true,
+                        false,
+                        ConfType.SCHEMA_REGISTRY_PROVIDER,
+                        defaultValue(DEFAULT_SCHEMA_REGISTRY_PROVIDER.toString()))
+                .withEnabledChildConfigs(
+                        new ConfigsSpec("confluent")
+                                .add(
+                                        CONFLUENT_URL,
+                                        true,
+                                        false,
+                                        ConfType.URL,
+                                        defaultValue(sourceParams -> sourceParams.get(URL)))
+                                .add(
+                                        CONFLUENT_ENABLE_BASIC_AUTHENTICATION,
+                                        false,
+                                        false,
+                                        BOOL,
+                                        defaultValue("false"))
+                                .withEnabledChildConfigs(
+                                        new ConfigsSpec("basicAuthentication")
+                                                .add(
+                                                        CONFLUENT_BASIC_AUTHENTICATION_USER_NAME,
+                                                        true,
+                                                        false,
+                                                        TEXT)
+                                                .add(
+                                                        CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD,
+                                                        true,
+                                                        false,
+                                                        TEXT),
+                                        CONFLUENT_ENABLE_BASIC_AUTHENTICATION)
+                                .withEnabledChildConfigs(
+                                        TlsConfigs.spec(CONFLUENT_ENCRYPTION_NAME_SPACE),
+                                        (map, key) -> {
+                                            return map.get(key).startsWith("https://");
+                                        },
+                                        CONFLUENT_URL),
+                        (map, key) ->
+                                SchemaRegistryProvider.CONFLUENT.equals(
+                                        schemaRegistryProvider(map, key)),
+                        SCHEMA_REGISTRY_PROVIDER)
+                .withEnabledChildConfigs(
+                        new ConfigsSpec("azureCredentials")
+                                .add(AZURE_TENANT_ID, true, false, TEXT)
+                                .add(AZURE_CLIENT_ID, true, false, TEXT)
+                                .add(AZURE_CLIENT_SECRET, true, false, TEXT),
+                        (map, key) ->
+                                SchemaRegistryProvider.AZURE.equals(
+                                        schemaRegistryProvider(map, key)),
+                        SCHEMA_REGISTRY_PROVIDER);
     }
 
     static Properties addSchemaRegistry(ConnectorConfig cfg) {
@@ -280,6 +251,27 @@ public class SchemaRegistryConfigs {
         }
 
         return props.unmodifiable();
+    }
+
+    static SchemaRegistryProvider schemaRegistryProvider(Map<String, String> configs, String key) {
+        return SchemaRegistryProvider.valueOf(
+                configs.getOrDefault(key, DEFAULT_SCHEMA_REGISTRY_PROVIDER.toString()));
+    }
+
+    static String ns(String key) {
+        return namespaced(NAME_SPACE, key);
+    }
+
+    static String cens(String key) {
+        return namespaced(CONFLUENT_ENCRYPTION_NAME_SPACE, key);
+    }
+
+    static String cns(String key) {
+        return namespaced(CONFLUENT_NAME_SPACE, key);
+    }
+
+    static String ans(String key) {
+        return namespaced(AZURE_NAME_SPACE, key);
     }
 
     private SchemaRegistryConfigs() {}
