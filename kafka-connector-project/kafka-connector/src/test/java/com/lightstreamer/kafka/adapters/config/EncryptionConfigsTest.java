@@ -29,8 +29,8 @@ import com.lightstreamer.kafka.common.config.ConfigException;
 
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.common.config.SslConfigs;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -38,7 +38,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
@@ -49,14 +48,14 @@ class EncryptionConfigsTest {
 
     @BeforeEach
     void before() throws IOException {
-        // adapterDir = Files.createTempDirectory("myadapter_dir");
-        // avroKeySchemaFile = Files.createTempFile(adapterDir, "key-schema-", ".avsc");
-        // avroValueSchemaFile = Files.createTempFile(adapterDir, "value-schema-", ".avsc");
-        // protoKeySchemaFile = Files.createTempFile(adapterDir, "proto-key-schema-", ".desc");
-        // protoValueSchemaFile = Files.createTempFile(adapterDir, "proto-value-schema-", ".desc");
         trustStoreFile = Files.createTempFile("truststore", ".jks");
         keyStoreFile = Files.createTempFile("keystore", ".p12");
-        //         keyTabFile = Files.createTempFile(adapterDir, "keytabFile", ".keytab");
+    }
+
+    @AfterEach
+    void after() throws IOException {
+        Files.deleteIfExists(trustStoreFile);
+        Files.deleteIfExists(keyStoreFile);
     }
 
     @ParameterizedTest
@@ -218,6 +217,15 @@ class EncryptionConfigsTest {
         assertThat(keyPassword.type()).isEqualTo(ConfType.TEXT);
     }
 
+    static EncryptionConfig encryptionConfig(
+            TestConfig config, String enableKey, boolean authEnabled, String namespace) {
+        if (namespace.isEmpty()) {
+            // This enforces code coverage for the constructor without a namespace
+            return new EncryptionConfig(config, enableKey, authEnabled);
+        }
+        return new EncryptionConfig(config, enableKey, authEnabled, namespace);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
     void shouldNotAccessEncryptionSettings(String namespace) {
@@ -231,31 +239,29 @@ class EncryptionConfigsTest {
         configSpec.dump();
         TestConfig config = new TestConfig(configSpec, Map.of(ENCRYPTION_ENABLE, "false"));
         EncryptionConfig encryptionConfig =
-                new EncryptionConfig(config, ENCRYPTION_ENABLE, namespace);
+                encryptionConfig(config, ENCRYPTION_ENABLE, false, namespace);
         assertThat(encryptionConfig.isEnabled()).isFalse();
+    }
 
-        List<Executable> executables =
-                List.of(
-                        () -> encryptionConfig.isKeystoreEnabled(),
-                        () -> encryptionConfig.enabledProtocolsAsStr(),
-                        () -> encryptionConfig.sslProtocol(),
-                        () -> encryptionConfig.truststoreType(),
-                        () -> encryptionConfig.truststorePath(),
-                        () -> encryptionConfig.truststorePassword(),
-                        () -> encryptionConfig.isHostNameVerificationEnabled(),
-                        () -> encryptionConfig.cipherSuitesAsStr(),
-                        () -> encryptionConfig.sslProvider(),
-                        () -> encryptionConfig.sslEngineFactoryClass(),
-                        () -> encryptionConfig.sslSecureRandomImplementation(),
-                        () -> encryptionConfig.sslTrustManagerAlgorithm(),
-                        () -> encryptionConfig.securityProviders());
-        for (Executable executable : executables) {
-            ConfigException ce = assertThrows(ConfigException.class, executable);
-            assertThat(ce)
-                    .hasMessageThat()
-                    .isEqualTo(
-                            "Encryption is not enabled. Check parameter [%s]"
-                                    .formatted(ENCRYPTION_ENABLE));
+    @ParameterizedTest
+    @ValueSource(strings = {"", "ns"})
+    void shouldGetDefaultEncryptionSettingsIfNotEnabled(String namespace) {
+        String ENCRYPTION_ENABLE = "enable";
+        ConfigsSpec configSpec =
+                new ConfigsSpec()
+                        .add(ENCRYPTION_ENABLE, true, ConfType.BOOL)
+                        .withEnabledChildConfigs(
+                                EncryptionConfigs.spec(namespace), ENCRYPTION_ENABLE);
+
+        TestConfig config = new TestConfig(configSpec, Map.of(ENCRYPTION_ENABLE, "false"));
+        for (boolean authEnabled : new boolean[] {true, false}) {
+            EncryptionConfig encryptionConfig =
+                    encryptionConfig(config, ENCRYPTION_ENABLE, authEnabled, namespace);
+            assertThat(encryptionConfig.isEnabled()).isFalse();
+            assertThat(encryptionConfig.properties())
+                    .containsExactly(
+                            CommonClientConfigs.SECURITY_PROTOCOL_CONFIG,
+                            authEnabled ? "SASL_PLAINTEXT" : "PLAINTEXT");
         }
     }
 
@@ -263,72 +269,71 @@ class EncryptionConfigsTest {
     @ValueSource(strings = {"", "ns"})
     void shouldGetDefaultEncryptionSettings(String namespace) {
         String ENCRYPTION_ENABLE = "enable";
-        String AUTHENTICATION_ENABLE = "AUTHENTICATION_ENABLE";
         ConfigsSpec configSpec =
                 new ConfigsSpec()
                         .add(ENCRYPTION_ENABLE, true, ConfType.BOOL)
-                        .add(AUTHENTICATION_ENABLE, true, ConfType.BOOL)
                         .withEnabledChildConfigs(
                                 EncryptionConfigs.spec(namespace), ENCRYPTION_ENABLE);
 
-        TestConfig config =
-                new TestConfig(
-                        configSpec,
-                        Map.of(ENCRYPTION_ENABLE, "true", AUTHENTICATION_ENABLE, "false"));
+        TestConfig config = new TestConfig(configSpec, Map.of(ENCRYPTION_ENABLE, "true"));
         configSpec.dump();
 
+        for (boolean authEnabled : new boolean[] {true, false}) {
+            EncryptionConfig encryptionConfig =
+                    encryptionConfig(config, ENCRYPTION_ENABLE, authEnabled, namespace);
+            assertThat(encryptionConfig.isEnabled()).isEqualTo(true);
+            assertThat(encryptionConfig.isEnabled()).isTrue();
+
+            Properties props = encryptionConfig.properties();
+            assertThat(props)
+                    .containsExactly(
+                            CommonClientConfigs.SECURITY_PROTOCOL_CONFIG,
+                            authEnabled ? "SASL_SSL" : "SSL",
+                            SslConfigs.SSL_PROTOCOL_CONFIG,
+                            "TLSv1.3",
+                            SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG,
+                            "TLSv1.2,TLSv1.3",
+                            SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG,
+                            "PKCS12",
+                            SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG,
+                            "");
+        }
+
+        // Check default keystore settings when mTLS is enabled
+        config =
+                new TestConfig(
+                        configSpec,
+                        Map.of(
+                                ENCRYPTION_ENABLE,
+                                "true",
+                                namespaced(namespace, EncryptionConfigs.ENABLE_MTLS),
+                                "true",
+                                namespaced(namespace, EncryptionConfigs.KEYSTORE_PATH),
+                                keyStoreFile.toAbsolutePath().toString()));
         EncryptionConfig encryptionConfig =
-                new EncryptionConfig(config, ENCRYPTION_ENABLE, namespace);
-
-        assertThat(encryptionConfig.isEnabled()).isTrue();
-        assertThat(encryptionConfig.enabledProtocolsAsStr()).isEqualTo("TLSv1.2,TLSv1.3");
-        assertThat(encryptionConfig.sslProtocol().toString()).isEqualTo("TLSv1.3");
-        assertThat(encryptionConfig.truststoreType().toString()).isEqualTo("PKCS12");
-        assertThat(encryptionConfig.truststorePassword()).isNull();
-        assertThat(encryptionConfig.truststorePath()).isNull();
-        assertThat(encryptionConfig.isHostNameVerificationEnabled()).isFalse();
-        assertThat(encryptionConfig.cipherSuitesAsStr()).isNull();
-        assertThat(encryptionConfig.sslProvider()).isNull();
-        assertThat(encryptionConfig.isKeystoreEnabled()).isFalse();
-        assertThat(encryptionConfig.sslEngineFactoryClass()).isNull();
-        assertThat(encryptionConfig.sslSecureRandomImplementation()).isNull();
-        assertThat(encryptionConfig.sslTrustManagerAlgorithm()).isNull();
-        assertThat(encryptionConfig.securityProviders()).isNull();
-
-        Properties props =
-                EncryptionConfigs.addEncryption(
-                        encryptionConfig,
-                        new AuthenticationConfig(config, AUTHENTICATION_ENABLE, namespace));
-
+                encryptionConfig(config, ENCRYPTION_ENABLE, false, namespace);
+        Properties props = encryptionConfig.properties();
         assertThat(props)
-                .containsExactly(
-                        CommonClientConfigs.SECURITY_PROTOCOL_CONFIG,
-                        "SSL",
-                        SslConfigs.SSL_PROTOCOL_CONFIG,
-                        "TLSv1.3",
-                        SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG,
-                        "TLSv1.2,TLSv1.3",
-                        SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG,
-                        "PKCS12",
-                        SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG,
-                        "");
+                .containsEntry(
+                        SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG,
+                        keyStoreFile.toAbsolutePath().toString());
+        assertThat(props).containsEntry(SslConfigs.SSL_KEYSTORE_TYPE_CONFIG, "PKCS12");
+        assertThat(props).doesNotContainKey(SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG);
+        assertThat(props).doesNotContainKey(SslConfigs.SSL_KEY_PASSWORD_CONFIG);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
     void shouldOverrideEncryptionSettings(String namespace) {
         String ENCRYPTION_ENABLE = "enable";
-        String AUTHENTICATION_ENABLE = "AUTHENTICATION_ENABLE";
         ConfigsSpec configSpec =
                 new ConfigsSpec()
                         .add(ENCRYPTION_ENABLE, true, ConfType.BOOL)
-                        .add(AUTHENTICATION_ENABLE, true, ConfType.BOOL)
                         .withEnabledChildConfigs(
                                 EncryptionConfigs.spec(namespace), ENCRYPTION_ENABLE);
 
         Map<String, String> updatedConfig = new HashMap<>();
         updatedConfig.put(ENCRYPTION_ENABLE, "true");
-        updatedConfig.put(AUTHENTICATION_ENABLE, "false");
 
         // Test for wrong/empty SSL_PROTOCOL
         for (String wrongProtocol : new String[] {"", "TLSv1.1"}) {
@@ -546,18 +551,11 @@ class EncryptionConfigsTest {
 
         TestConfig testConfig = new TestConfig(configSpec, updatedConfig);
         EncryptionConfig encryptionConfig =
-                new EncryptionConfig(testConfig, ENCRYPTION_ENABLE, namespace);
-        assertThat(encryptionConfig.isKeystoreEnabled()).isTrue();
-
-        Properties props =
-                EncryptionConfigs.addEncryption(
-                        encryptionConfig,
-                        new AuthenticationConfig(testConfig, AUTHENTICATION_ENABLE, namespace));
-
-        assertThat(props)
+                encryptionConfig(testConfig, ENCRYPTION_ENABLE, true, namespace);
+        assertThat(encryptionConfig.properties())
                 .containsExactly(
                         CommonClientConfigs.SECURITY_PROTOCOL_CONFIG,
-                        "SSL",
+                        "SASL_SSL",
                         SslConfigs.SSL_PROTOCOL_CONFIG,
                         "TLSv1.2",
                         SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG,
