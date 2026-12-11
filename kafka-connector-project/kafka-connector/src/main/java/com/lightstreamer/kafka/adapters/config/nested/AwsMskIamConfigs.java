@@ -28,23 +28,17 @@ public class AwsMskIamConfigs {
     public static final String ROLE_SESSION_NAME = "iam.role.session.name";
     public static final String STS_REGION = "iam.sts.region";
 
-    private static ConfigsSpec AWS_MSK_IAM_CONFIG_SPEC;
-
-    static {
-        AWS_MSK_IAM_CONFIG_SPEC =
-                new ConfigsSpec("awsIam")
-                        .add(CREDENTIAL_PROFILE_NAME, false, false, TEXT)
-                        .add(ROLE_ARN, false, false, TEXT)
-                        .withEnabledChildConfigs(
-                                new ConfigsSpec("awsIamRoleArn")
-                                        .add(ROLE_SESSION_NAME, false, false, TEXT)
-                                        .add(STS_REGION, false, false, TEXT),
-                                (map, key) -> map.get(key) != null,
-                                ROLE_ARN);
-    }
-
     public static ConfigsSpec spec() {
-        return AWS_MSK_IAM_CONFIG_SPEC;
+        return new ConfigsSpec("awsIam")
+                .add(CREDENTIAL_PROFILE_NAME, false, false, TEXT)
+                .add(ROLE_ARN, false, false, TEXT)
+                .withEnabledChildConfigs(
+                        new ConfigsSpec("awsIamRoleArn")
+                                .add(ROLE_SESSION_NAME, false, false, TEXT)
+                                .add(STS_REGION, false, false, TEXT),
+                        // Enable the awsIamRoleArn child configs only if ROLE_ARN is specified
+                        (map, key) -> map.get(key) != null,
+                        ROLE_ARN);
     }
 
     private AwsMskIamConfigs() {}
