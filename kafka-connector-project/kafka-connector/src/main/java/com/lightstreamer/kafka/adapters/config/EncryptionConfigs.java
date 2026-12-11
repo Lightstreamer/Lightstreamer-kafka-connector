@@ -100,12 +100,11 @@ public class EncryptionConfigs {
             props.setProperty(SecurityConfig.SECURITY_PROVIDERS_CONFIG, cfg.securityProviders());
 
             if (cfg.isKeystoreEnabled()) {
-                props.setProperty(SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG, cfg.keystorePath());                
+                props.setProperty(SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG, cfg.keystorePath());
                 props.setProperty(SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG, cfg.keystorePassword());
                 props.setProperty(SslConfigs.SSL_KEY_PASSWORD_CONFIG, cfg.keyPassword());
                 props.setProperty(
                         SslConfigs.SSL_KEYSTORE_TYPE_CONFIG, cfg.keystoreType().toString());
-
             }
         }
         return props.unmodifiable();
