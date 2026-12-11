@@ -17,6 +17,8 @@
 
 package com.lightstreamer.kafka.adapters.config;
 
+import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.namespaced;
+
 import com.lightstreamer.kafka.adapters.commons.NonNullKeyProperties;
 import com.lightstreamer.kafka.adapters.config.nested.KeystoreConfigs;
 import com.lightstreamer.kafka.adapters.config.nested.TlsConfigs;
@@ -33,82 +35,81 @@ public class EncryptionConfigs {
 
     public static final String NAME_SPACE = "encryption";
 
-    public static final String SSL_ENABLED_PROTOCOLS = adapt(TlsConfigs.SSL_ENABLED_PROTOCOLS);
-    public static final String SSL_PROTOCOL = adapt(TlsConfigs.SSL_PROTOCOL);
-    public static final String SSL_CIPHER_SUITES = adapt(TlsConfigs.SSL_CIPHER_SUITES);
-
-    public static final String TRUSTSTORE_TYPE = adapt(TlsConfigs.TRUSTSTORE_TYPE);
-    public static final String TRUSTSTORE_PATH = adapt(TlsConfigs.TRUSTSTORE_PATH);
-    public static final String TRUSTSTORE_PASSWORD = adapt(TlsConfigs.TRUSTSTORE_PASSWORD);
-
-    public static final String ENABLE_MTLS = adapt(TlsConfigs.KEYSTORE_ENABLE);
-
+    public static final String SSL_PROTOCOL = ns(TlsConfigs.SSL_PROTOCOL);
+    public static final String SSL_ENABLED_PROTOCOLS = ns(TlsConfigs.SSL_ENABLED_PROTOCOLS);
+    public static final String SSL_CIPHER_SUITES = ns(TlsConfigs.SSL_CIPHER_SUITES);
     public static final String ENABLE_HOSTNAME_VERIFICATION =
-            adapt(TlsConfigs.HOSTNAME_VERIFICATION_ENABLE);
+            ns(TlsConfigs.HOSTNAME_VERIFICATION_ENABLE);
 
-    public static final String SSL_PROVIDER = adapt(TlsConfigs.SSL_PROVIDER);
-    public static final String SSL_ENGINE_FACTORY_CLASS =
-            adapt(TlsConfigs.SSL_ENGINE_FACTORY_CLASS);
-    public static final String SSL_KEYMANAGER_ALGORITHM =
-            adapt(TlsConfigs.SSL_KEYMANAGER_ALGORITHM);
+    public static final String TRUSTSTORE_PATH = ns(TlsConfigs.TRUSTSTORE_PATH);
+    public static final String TRUSTSTORE_TYPE = ns(TlsConfigs.TRUSTSTORE_TYPE);
+    public static final String TRUSTSTORE_PASSWORD = ns(TlsConfigs.TRUSTSTORE_PASSWORD);
+
+    public static final String ENABLE_MTLS = ns(TlsConfigs.KEYSTORE_ENABLE);
+    public static final String KEYSTORE_PATH = ns(KeystoreConfigs.KEYSTORE_PATH);
+    public static final String KEYSTORE_TYPE = ns(KeystoreConfigs.KEYSTORE_TYPE);
+    public static final String KEYSTORE_PASSWORD = ns(KeystoreConfigs.KEYSTORE_PASSWORD);
+    public static final String KEY_PASSWORD = ns(KeystoreConfigs.KEY_PASSWORD);
+
+    /* Hidden TLS configurations */
+    public static final String SSL_PROVIDER = ns(TlsConfigs.SSL_PROVIDER);
+    public static final String SSL_ENGINE_FACTORY_CLASS = ns(TlsConfigs.SSL_ENGINE_FACTORY_CLASS);
+    public static final String SSL_KEYMANAGER_ALGORITHM = ns(TlsConfigs.SSL_KEYMANAGER_ALGORITHM);
     public static final String SSL_SECURE_RANDOM_IMPLEMENTATION =
-            adapt(TlsConfigs.SSL_SECURE_RANDOM_IMPLEMENTATION);
+            ns(TlsConfigs.SSL_SECURE_RANDOM_IMPLEMENTATION);
     public static final String SSL_TRUSTMANAGER_ALGORITHM =
-            adapt(TlsConfigs.SSL_TRUSTMANAGER_ALGORITHM);
-    public static final String SECURITY_PROVIDERS = adapt(TlsConfigs.SECURITY_PROVIDERS);
+            ns(TlsConfigs.SSL_TRUSTMANAGER_ALGORITHM);
+    public static final String SECURITY_PROVIDERS = ns(TlsConfigs.SECURITY_PROVIDERS);
 
-    public static final String KEYSTORE_TYPE = adapt(KeystoreConfigs.KEYSTORE_TYPE);
-    public static final String KEYSTORE_PATH = adapt(KeystoreConfigs.KEYSTORE_PATH);
-    public static final String KEYSTORE_PASSWORD = adapt(KeystoreConfigs.KEYSTORE_PASSWORD);
-    public static final String KEY_PASSWORD = adapt(KeystoreConfigs.KEY_PASSWORD);
-
-    private static ConfigsSpec CONFIG_SPEC = TlsConfigs.spec().newSpecWithNameSpace(NAME_SPACE);
-
-    static String adapt(String key) {
-        return NAME_SPACE + "." + key;
+    private static String ns(String key) {
+        return namespaced(NAME_SPACE, key);
     }
 
     static ConfigsSpec spec() {
-        return CONFIG_SPEC;
+        return TlsConfigs.spec(NAME_SPACE);
     }
 
-    static Properties addEncryption(ConnectorConfig cfg) {
+    static ConfigsSpec spec(String namespace) {
+        return spec().withNamespace(namespace);
+    }
+
+    static Properties addEncryption(EncryptionConfig cfg, AuthenticationConfig authCfg) {
         NonNullKeyProperties props = new NonNullKeyProperties();
-        SecurityProtocol protocol =
-                SecurityProtocol.retrieve(cfg.isEncryptionEnabled(), cfg.isAuthenticationEnabled());
+        SecurityProtocol protocol = SecurityProtocol.retrieve(cfg.isEnabled(), authCfg.isEnabled());
         props.setProperty(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, protocol.toString());
-        if (cfg.isEncryptionEnabled()) {
+        if (cfg.isEnabled()) {
             props.setProperty(SslConfigs.SSL_PROTOCOL_CONFIG, cfg.sslProtocol().toString());
             props.setProperty(SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG, cfg.enabledProtocolsAsStr());
-            props.setProperty(
-                    SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, cfg.truststoreType().toString());
             props.setProperty(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG, cfg.truststorePath());
             props.setProperty(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG, cfg.truststorePassword());
+            props.setProperty(
+                    SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, cfg.truststoreType().toString());
+
             if (!cfg.isHostNameVerificationEnabled()) {
                 props.setProperty(SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG, "");
             }
             props.setProperty(SslConfigs.SSL_CIPHER_SUITES_CONFIG, cfg.cipherSuitesAsStr());
             props.setProperty(SslConfigs.SSL_PROVIDER_CONFIG, cfg.sslProvider());
             props.setProperty(
-                    SslConfigs.SSL_ENGINE_FACTORY_CLASS_CONFIG,
-                    cfg.getText(SSL_ENGINE_FACTORY_CLASS));
+                    SslConfigs.SSL_ENGINE_FACTORY_CLASS_CONFIG, cfg.sslEngineFactoryClass());
             props.setProperty(
                     SslConfigs.SSL_SECURE_RANDOM_IMPLEMENTATION_CONFIG,
-                    cfg.getText(SSL_SECURE_RANDOM_IMPLEMENTATION));
+                    cfg.sslSecureRandomImplementation());
             props.setProperty(
-                    SslConfigs.SSL_TRUSTMANAGER_ALGORITHM_CONFIG,
-                    cfg.getText(SSL_TRUSTMANAGER_ALGORITHM));
-            props.setProperty(
-                    SecurityConfig.SECURITY_PROVIDERS_CONFIG, cfg.getText(SECURITY_PROVIDERS));
+                    SslConfigs.SSL_TRUSTMANAGER_ALGORITHM_CONFIG, cfg.sslTrustManagerAlgorithm());
+            props.setProperty(SecurityConfig.SECURITY_PROVIDERS_CONFIG, cfg.securityProviders());
 
             if (cfg.isKeystoreEnabled()) {
+                props.setProperty(SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG, cfg.keystorePath());                
+                props.setProperty(SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG, cfg.keystorePassword());
+                props.setProperty(SslConfigs.SSL_KEY_PASSWORD_CONFIG, cfg.keyPassword());
                 props.setProperty(
                         SslConfigs.SSL_KEYSTORE_TYPE_CONFIG, cfg.keystoreType().toString());
-                props.setProperty(SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG, cfg.keystorePassword());
-                props.setProperty(SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG, cfg.keystorePath());
-                props.setProperty(SslConfigs.SSL_KEY_PASSWORD_CONFIG, cfg.keyPassword());
+
             }
         }
         return props.unmodifiable();
     }
+
+    private EncryptionConfigs() {}
 }
