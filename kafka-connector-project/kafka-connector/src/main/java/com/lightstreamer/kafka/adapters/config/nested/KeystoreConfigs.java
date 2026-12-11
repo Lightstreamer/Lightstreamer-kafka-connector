@@ -27,29 +27,22 @@ import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType;
 
 public class KeystoreConfigs {
 
-    public static String KEYSTORE_TYPE = "keystore.type";
     public static String KEYSTORE_PATH = "keystore.path";
+    public static String KEYSTORE_TYPE = "keystore.type";
     public static String KEYSTORE_PASSWORD = "keystore.password";
     public static String KEY_PASSWORD = "keystore.key.password";
 
-    private static ConfigsSpec CONFIG_SPEC;
-
-    static {
-        CONFIG_SPEC =
-                new ConfigsSpec("KEYSTORE")
-                        .add(KEYSTORE_PATH, true, false, FILE)
-                        .add(
-                                KEYSTORE_TYPE,
-                                false,
-                                false,
-                                ConfType.KEYSTORE_TYPE,
-                                defaultValue(KeystoreType.PKCS12.toString()))
-                        .add(KEYSTORE_PASSWORD, false, false, TEXT)
-                        .add(KEY_PASSWORD, false, false, TEXT);
-    }
-
     static ConfigsSpec spec() {
-        return CONFIG_SPEC;
+        return new ConfigsSpec("KEYSTORE")
+                .add(KEYSTORE_PATH, true, false, FILE)
+                .add(
+                        KEYSTORE_TYPE,
+                        false,
+                        false,
+                        ConfType.KEYSTORE_TYPE,
+                        defaultValue(KeystoreType.PKCS12.toString()))
+                .add(KEYSTORE_PASSWORD, false, false, TEXT)
+                .add(KEY_PASSWORD, false, false, TEXT);
     }
 
     private KeystoreConfigs() {}
