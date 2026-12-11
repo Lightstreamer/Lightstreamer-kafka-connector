@@ -37,6 +37,7 @@ import com.lightstreamer.kafka.test_utils.PublisherMocks.MockProducerFactory;
 import com.lightstreamer.kafka.test_utils.PublisherMocks.ProducerListener;
 
 import org.apache.kafka.clients.producer.Producer;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.errors.InterruptException;
 import org.apache.kafka.common.serialization.Serializer;
@@ -284,7 +285,7 @@ public class MessagePublisherTest {
                                     PublisherConfig.SEND_CONFIRMATION_ENABLE,
                                     String.valueOf(sendConfirmationEnabled),
                                     PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER,
-                                    "JSON"),
+                                    "UUID"),
                             new PublisherMocks.MockMessageHook());
 
             String message =
@@ -378,6 +379,32 @@ public class MessagePublisherTest {
         CompletableFuture<String> future = publisher.sendMessage("user", "sessionId", message);
         assertThat(future.join()).isNull();
         assertThat(deliveryCount.get()).isEqualTo(2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{ \"destination\": \"destination\", \"key\": null, \"value\": \"someValue\" }",
+                "{ \"destination\": \"destination\", \"value\": \"someValue\" }"
+            })
+    void shouldSendMessageWithNullKeyWhenKeyIsNullOrMissing(String message) {
+        AtomicReference<ProducerRecord<?, ?>> sent = new AtomicReference<>();
+
+        MessagePublisher publisher =
+                new MessagePublisher(
+                        LoggerFactory.getLogger("Publisher"),
+                        new PublisherMocks.MockProducerFactory(
+                                (producer, record) -> {
+                                    sent.set(record);
+                                    producer.completeNext();
+                                }),
+                        PublisherConfig.defaultConfig(),
+                        new PublisherMocks.MockMessageHook());
+
+        CompletableFuture<String> future = publisher.sendMessage("user", "sessionId", message);
+        assertThat(future.join()).isNull();
+        assertThat(sent.get().key()).isNull();
+        assertThat(sent.get().value()).isNotNull();
     }
 
     @ParameterizedTest
