@@ -32,6 +32,7 @@ import com.lightstreamer.kafka.common.config.ConfigException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -54,12 +55,19 @@ class ConfigSpecTest {
         assertThat(parent).isEqualTo(cloned);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "sub"})
+    void shouldReturnNameSpaced(String namespace) {
+        String nameSpaced = ConfigsSpec.namespaced(namespace, "setting");
+        assertThat(nameSpaced).isEqualTo(namespace.isEmpty() ? "setting" : namespace + ".setting");
+    }
+
     @Test
-    void shouldReturnSimpleNameSpacedConfigSpec() {
+    void shouldCloneWithNameSpace() {
         ConfigsSpec source = new ConfigsSpec("source");
         source.add("prop1", ConfType.TEXT);
 
-        ConfigsSpec sub = source.newSpecWithNameSpace("sub");
+        ConfigsSpec sub = source.withNamespace("sub");
 
         ConfParameter origin = source.findParameter("prop1");
         ConfParameter nameSpaced = sub.findParameter("sub.prop1");
@@ -78,7 +86,8 @@ class ConfigSpecTest {
         nested.add("nested.prop1", ConfType.TEXT);
         source.withEnabledChildConfigs(nested, "enabled.nested");
 
-        ConfigsSpec sub = source.newSpecWithNameSpace("sub");
+        // ConfigsSpec sub = source.newSpecWithNameSpace("sub");
+        ConfigsSpec sub = source.withNamespace("sub");
 
         ConfParameter origin = source.findParameter("nested.prop1");
         ConfParameter nameSpaced = sub.findParameter("sub.nested.prop1");
