@@ -30,27 +30,16 @@ public class AuthenticationConfigs {
     public static final String USERNAME = "username";
     public static final String PASSWORD = "password";
 
-    private static ConfigsSpec CONFIG_SPEC;
-
-    static {
-        CONFIG_SPEC =
-                new ConfigsSpec("authentication")
-                        .add(
-                                SASL_MECHANISM,
-                                false,
-                                false,
-                                ConfType.SASL_MECHANISM,
-                                defaultValue(SaslMechanism.PLAIN.toString()))
-                        .add(USERNAME, false, false, TEXT)
-                        .add(PASSWORD, false, false, TEXT);
-    }
-
     public static ConfigsSpec spec() {
-        return CONFIG_SPEC;
-    }
-
-    public static ConfigsSpec cloneSpec() {
-        return new ConfigsSpec(CONFIG_SPEC);
+        return new ConfigsSpec("AUTHENTICATION")
+                .add(
+                        SASL_MECHANISM,
+                        false,
+                        false,
+                        ConfType.SASL_MECHANISM,
+                        defaultValue(SaslMechanism.PLAIN.toString()))
+                .add(USERNAME, false, false, TEXT)
+                .add(PASSWORD, false, false, TEXT);
     }
 
     private AuthenticationConfigs() {}
