@@ -19,52 +19,92 @@ package com.lightstreamer.kafka.adapters.config;
 
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.namespaced;
 
+import com.lightstreamer.kafka.adapters.commons.NonNullKeyProperties;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.KeystoreType;
+import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SecurityProtocol;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SslProtocol;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType;
-import com.lightstreamer.kafka.common.config.ConfigException;
+
+import org.apache.kafka.clients.CommonClientConfigs;
+import org.apache.kafka.common.config.SecurityConfig;
+import org.apache.kafka.common.config.SslConfigs;
+
+import java.util.Properties;
 
 public class EncryptionConfig {
 
     private final AbstractConfig parentConfig;
     private final String namespace;
     private final String enablingConfig;
+    private final boolean authEnabled;
+    private final Properties properties;
 
-    EncryptionConfig(AbstractConfig parentConfig, String enablingConfig, String namespace) {
+    EncryptionConfig(
+            AbstractConfig parentConfig,
+            String enablingConfig,
+            boolean authEnabled,
+            String namespace) {
         this.parentConfig = parentConfig;
         this.enablingConfig = enablingConfig;
+        this.authEnabled = authEnabled;
         this.namespace = namespace;
+        this.properties = initProperties();
     }
 
-    EncryptionConfig(AbstractConfig parentConfig, String enablingConfig) {
-        this(parentConfig, enablingConfig, "");
+    EncryptionConfig(AbstractConfig parentConfig, String enablingConfig, boolean authEnabled) {
+        this(parentConfig, enablingConfig, authEnabled, "");
     }
 
-    private void checkEncryptionEnabled() {
-        if (!isEnabled()) {
-            throw new ConfigException(
-                    "Encryption is not enabled. Check parameter [%s]".formatted(enablingConfig));
+    private Properties initProperties() {
+        NonNullKeyProperties props = new NonNullKeyProperties();
+        SecurityProtocol protocol = SecurityProtocol.retrieve(isEnabled(), authEnabled);
+        props.setProperty(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, protocol.toString());
+        if (isEnabled()) {
+            props.setProperty(SslConfigs.SSL_PROTOCOL_CONFIG, sslProtocol().toString());
+            props.setProperty(SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG, enabledProtocolsAsStr());
+            props.setProperty(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG, truststorePath());
+            props.setProperty(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG, truststorePassword());
+            props.setProperty(SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, truststoreType().toString());
+
+            if (!isHostNameVerificationEnabled()) {
+                props.setProperty(SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG, "");
+            }
+            props.setProperty(SslConfigs.SSL_CIPHER_SUITES_CONFIG, cipherSuitesAsStr());
+            props.setProperty(SslConfigs.SSL_PROVIDER_CONFIG, sslProvider());
+            props.setProperty(SslConfigs.SSL_ENGINE_FACTORY_CLASS_CONFIG, sslEngineFactoryClass());
+            props.setProperty(
+                    SslConfigs.SSL_SECURE_RANDOM_IMPLEMENTATION_CONFIG,
+                    sslSecureRandomImplementation());
+            props.setProperty(
+                    SslConfigs.SSL_TRUSTMANAGER_ALGORITHM_CONFIG, sslTrustManagerAlgorithm());
+            props.setProperty(SecurityConfig.SECURITY_PROVIDERS_CONFIG, securityProviders());
+
+            if (isKeystoreEnabled()) {
+                props.setProperty(SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG, keystorePath());
+                props.setProperty(SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG, keystorePassword());
+                props.setProperty(SslConfigs.SSL_KEY_PASSWORD_CONFIG, keyPassword());
+                props.setProperty(SslConfigs.SSL_KEYSTORE_TYPE_CONFIG, keystoreType().toString());
+            }
         }
+        return props.unmodifiable();
     }
 
-    private void checkKeystoreEnabled() {
-        if (!isKeystoreEnabled()) {
-            throw new ConfigException(
-                    "Key store is not enabled. Check parameter [%s]"
-                            .formatted(namespaced(namespace, EncryptionConfigs.ENABLE_MTLS)));
-        }
+    public boolean isEnabled() {
+        return parentConfig.getBoolean(enablingConfig);
     }
 
-    public String enabledProtocolsAsStr() {
-        checkEncryptionEnabled();
+    public Properties properties() {
+        return properties;
+    }
+
+    private String enabledProtocolsAsStr() {
         return parentConfig.get(
                 namespaced(namespace, EncryptionConfigs.SSL_ENABLED_PROTOCOLS),
                 ConfType.SSL_ENABLED_PROTOCOLS,
                 false);
     }
 
-    public SslProtocol sslProtocol() {
-        checkEncryptionEnabled();
+    private SslProtocol sslProtocol() {
         return SslProtocol.fromName(
                 parentConfig.get(
                         namespaced(namespace, EncryptionConfigs.SSL_PROTOCOL),
@@ -72,8 +112,7 @@ public class EncryptionConfig {
                         false));
     }
 
-    public KeystoreType truststoreType() {
-        checkEncryptionEnabled();
+    private KeystoreType truststoreType() {
         return KeystoreType.valueOf(
                 parentConfig.get(
                         namespaced(namespace, EncryptionConfigs.TRUSTSTORE_TYPE),
@@ -81,37 +120,31 @@ public class EncryptionConfig {
                         false));
     }
 
-    public String truststorePath() {
-        checkEncryptionEnabled();
+    private String truststorePath() {
         return parentConfig.getFile(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PATH));
     }
 
-    public String truststorePassword() {
-        checkEncryptionEnabled();
+    private String truststorePassword() {
         return parentConfig.getText(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PASSWORD));
     }
 
-    public String cipherSuitesAsStr() {
-        checkEncryptionEnabled();
+    private String cipherSuitesAsStr() {
         return parentConfig.get(
                 namespaced(namespace, EncryptionConfigs.SSL_CIPHER_SUITES),
                 ConfType.TEXT_LIST,
                 false);
     }
 
-    public String sslProvider() {
-        checkEncryptionEnabled();
+    private String sslProvider() {
         return parentConfig.getText(namespaced(namespace, EncryptionConfigs.SSL_PROVIDER));
     }
 
-    public boolean isHostNameVerificationEnabled() {
-        checkEncryptionEnabled();
+    private boolean isHostNameVerificationEnabled() {
         return parentConfig.getBoolean(
                 namespaced(namespace, EncryptionConfigs.ENABLE_HOSTNAME_VERIFICATION));
     }
 
-    public KeystoreType keystoreType() {
-        checkKeystoreEnabled();
+    private KeystoreType keystoreType() {
         return KeystoreType.valueOf(
                 parentConfig.get(
                         namespaced(namespace, EncryptionConfigs.KEYSTORE_TYPE),
@@ -119,50 +152,38 @@ public class EncryptionConfig {
                         false));
     }
 
-    public String keystorePath() {
-        checkKeystoreEnabled();
+    private String keystorePath() {
         return parentConfig.getFile(namespaced(namespace, EncryptionConfigs.KEYSTORE_PATH));
     }
 
-    public String keystorePassword() {
-        checkKeystoreEnabled();
+    private String keystorePassword() {
         return parentConfig.getText(namespaced(namespace, EncryptionConfigs.KEYSTORE_PASSWORD));
     }
 
-    public String keyPassword() {
-        checkKeystoreEnabled();
+    private String keyPassword() {
         return parentConfig.getText(namespaced(namespace, EncryptionConfigs.KEY_PASSWORD));
     }
 
-    public boolean isKeystoreEnabled() {
-        checkEncryptionEnabled();
+    private boolean isKeystoreEnabled() {
         return parentConfig.getBoolean(namespaced(namespace, EncryptionConfigs.ENABLE_MTLS));
     }
 
-    public boolean isEnabled() {
-        return parentConfig.getBoolean(enablingConfig);
-    }
-
-    public String sslEngineFactoryClass() {
-        checkEncryptionEnabled();
+    private String sslEngineFactoryClass() {
         return parentConfig.getText(
                 namespaced(namespace, EncryptionConfigs.SSL_ENGINE_FACTORY_CLASS));
     }
 
-    public String sslSecureRandomImplementation() {
-        checkEncryptionEnabled();
+    private String sslSecureRandomImplementation() {
         return parentConfig.getText(
                 namespaced(namespace, EncryptionConfigs.SSL_SECURE_RANDOM_IMPLEMENTATION));
     }
 
-    public String sslTrustManagerAlgorithm() {
-        checkEncryptionEnabled();
+    private String sslTrustManagerAlgorithm() {
         return parentConfig.getText(
                 namespaced(namespace, EncryptionConfigs.SSL_TRUSTMANAGER_ALGORITHM));
     }
 
-    public String securityProviders() {
-        checkEncryptionEnabled();
+    private String securityProviders() {
         return parentConfig.getText(namespaced(namespace, EncryptionConfigs.SECURITY_PROVIDERS));
     }
 }
