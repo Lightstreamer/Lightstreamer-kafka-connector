@@ -90,7 +90,7 @@ public final class StreamingDataAdapter implements RecordSender {
 
     static final DownstreamUpdater NOP_UPDATER =
             records -> {
-                logger.atDebug().log("Skipping record");
+                logger.debug("Skipping record");
             };
 
     // Instance fields (final → volatile → plain)
@@ -144,7 +144,7 @@ public final class StreamingDataAdapter implements RecordSender {
     @Override
     public void init(Map<String, String> parameters, String configFile)
             throws DataProviderException {
-        logger.atInfo().log("Init parameter from Remote Proxy Adapter: {}", parameters);
+        logger.info("Init parameter from Remote Proxy Adapter: {}", parameters);
         initParameters = Collections.unmodifiableMap(parameters);
     }
 
@@ -152,7 +152,7 @@ public final class StreamingDataAdapter implements RecordSender {
     public void setListener(ItemEventListener eventListener) {
         // The listener is set before any subscribe is called and never changes.
         listener = eventListener;
-        logger.atInfo().log("ItemEventListener set");
+        logger.info("ItemEventListener set");
     }
 
     @Override
@@ -162,25 +162,24 @@ public final class StreamingDataAdapter implements RecordSender {
 
     @Override
     public void subscribe(String item) throws SubscriptionException, FailureException {
-        logger.atInfo().log("Trying subscription to item [{}]", item);
+        logger.info("Trying subscription to item [{}]", item);
         try {
             SubscriptionExpression subscription = Expressions.Subscription(item);
             if (!itemTemplates.matches(subscription.schema())) {
-                logger.atWarn()
-                        .log(
-                                "Item [{}] does not match any defined item templates",
-                                subscription.canonicalItemName());
+                logger.warn(
+                        "Item [{}] does not match any defined item templates",
+                        subscription.canonicalItemName());
                 throw new SubscriptionException("Item does not match any defined item templates");
             }
 
             OnDemandSubscribedItem newItem = Items.onDemandSubscribedFrom(subscription, item);
             subscribed.addItem(newItem);
-            logger.atInfo().log("Subscribed to item [{}]", item);
+            logger.info("Subscribed to item [{}]", item);
             if (itemsCounter.addAndGet(1) == 1) {
                 setDownstreamUpdater(this::update);
             }
         } catch (ExpressionException e) {
-            logger.atError().setCause(e).log();
+            logger.error("Invalid subscription expression for item [{}]", item, e);
             throw new SubscriptionException(e.getMessage());
         }
     }
@@ -205,7 +204,7 @@ public final class StreamingDataAdapter implements RecordSender {
     @Override
     public Map<TopicPartition, OffsetAndMetadata> preCommit(
             Map<TopicPartition, OffsetAndMetadata> offsets) {
-        logger.atInfo().log("PreCommit phase, current offset: {}", currentOffsets);
+        logger.info("PreCommit phase, current offset: {}", currentOffsets);
         return currentOffsets;
     }
 
@@ -214,13 +213,12 @@ public final class StreamingDataAdapter implements RecordSender {
             // May be null if DLQ is not enabled.
             ErrantRecordReporter errantRecordReporter = context.errantRecordReporter();
             if (errantRecordReporter != null) {
-                logger.atInfo().log("Errant record reporter not configured.");
+                logger.info("Errant record reporter not configured.");
             }
             return errantRecordReporter;
         } catch (NoClassDefFoundError | NoSuchMethodError e) {
-            logger.atWarn()
-                    .log(
-                            "Apache Kafka versions prior to 2.6 do not support the errant record reporter.");
+            logger.warn(
+                    "Apache Kafka versions prior to 2.6 do not support the errant record reporter.");
             return null;
         }
     }
@@ -286,44 +284,44 @@ public final class StreamingDataAdapter implements RecordSender {
     }
 
     private void handleValueException(SinkRecord record, ValueException ve) {
-        logger.atWarn().log("Error while extracting record: {}", ve.getMessage());
-        logger.atWarn().log("Applying the {} strategy", errorHandlingStrategy);
+        logger.warn("Error while extracting record: {}", ve.getMessage());
+        logger.warn("Applying the {} strategy", errorHandlingStrategy);
         switch (errorHandlingStrategy) {
             case IGNORE_AND_CONTINUE -> {
-                logger.atWarn().log("Ignoring the error and continuing");
+                logger.warn("Ignoring the error and continuing");
                 saveOffsets(record);
             }
             case FORWARD_TO_DLQ -> {
                 if (reporter != null) {
-                    logger.atWarn().log("Forwarding the error to DLQ");
+                    logger.warn("Forwarding the error to DLQ");
                     reporter.report(record, ve);
                     saveOffsets(record);
                 } else {
-                    logger.atWarn().log("Since no DQL has been configured, terminating task");
+                    logger.warn("Since no DQL has been configured, terminating task");
                     throw new ConnectException("No DQL, terminating task", ve);
                 }
             }
             case TERMINATE_TASK -> {
-                logger.atError().log("Terminating task");
+                logger.error("Terminating task");
                 throw new ConnectException("Terminating task", ve);
             }
         }
     }
 
     private void updateRecord(SinkRecord record) throws ValueException {
-        logger.atDebug().log("Mapping incoming Kafka record");
-        logger.atTrace().log("Kafka record: {}", record.toString());
+        logger.debug("Mapping incoming Kafka record");
+        logger.trace("Kafka record: {}", record.toString());
         MappedRecord mappedRecord = recordMapper.map(KafkaRecord.from(record));
-        logger.atDebug().log("Mapped Kafka record");
+        logger.debug("Mapped Kafka record");
 
         Set<SubscribedItem> routable = mappedRecord.route(subscribed);
 
-        logger.atDebug().log("Filtering updates");
+        logger.debug("Filtering updates");
         Map<String, String> updates = mappedRecord.fieldsMap();
 
-        logger.atInfo().log("Routing record to {} items", routable.size());
+        logger.debug("Routing record to {} items", routable.size());
         for (SubscribedItem sub : routable) {
-            logger.atDebug().log("Sending updates: {}", updates);
+            logger.debug("Sending updates: {}", updates);
             listener.update(sub.canonicalName(), updates, false);
         }
 
