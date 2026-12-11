@@ -19,17 +19,9 @@ package com.lightstreamer.kafka.adapters.config;
 
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.namespaced;
 
-import com.lightstreamer.kafka.adapters.commons.NonNullKeyProperties;
 import com.lightstreamer.kafka.adapters.config.nested.KeystoreConfigs;
 import com.lightstreamer.kafka.adapters.config.nested.TlsConfigs;
-import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SecurityProtocol;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec;
-
-import org.apache.kafka.clients.CommonClientConfigs;
-import org.apache.kafka.common.config.SecurityConfig;
-import org.apache.kafka.common.config.SslConfigs;
-
-import java.util.Properties;
 
 public class EncryptionConfigs {
 
@@ -71,43 +63,6 @@ public class EncryptionConfigs {
 
     static ConfigsSpec spec(String namespace) {
         return spec().withNamespace(namespace);
-    }
-
-    static Properties addEncryption(EncryptionConfig cfg, AuthenticationConfig authCfg) {
-        NonNullKeyProperties props = new NonNullKeyProperties();
-        SecurityProtocol protocol = SecurityProtocol.retrieve(cfg.isEnabled(), authCfg.isEnabled());
-        props.setProperty(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, protocol.toString());
-        if (cfg.isEnabled()) {
-            props.setProperty(SslConfigs.SSL_PROTOCOL_CONFIG, cfg.sslProtocol().toString());
-            props.setProperty(SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG, cfg.enabledProtocolsAsStr());
-            props.setProperty(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG, cfg.truststorePath());
-            props.setProperty(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG, cfg.truststorePassword());
-            props.setProperty(
-                    SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, cfg.truststoreType().toString());
-
-            if (!cfg.isHostNameVerificationEnabled()) {
-                props.setProperty(SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG, "");
-            }
-            props.setProperty(SslConfigs.SSL_CIPHER_SUITES_CONFIG, cfg.cipherSuitesAsStr());
-            props.setProperty(SslConfigs.SSL_PROVIDER_CONFIG, cfg.sslProvider());
-            props.setProperty(
-                    SslConfigs.SSL_ENGINE_FACTORY_CLASS_CONFIG, cfg.sslEngineFactoryClass());
-            props.setProperty(
-                    SslConfigs.SSL_SECURE_RANDOM_IMPLEMENTATION_CONFIG,
-                    cfg.sslSecureRandomImplementation());
-            props.setProperty(
-                    SslConfigs.SSL_TRUSTMANAGER_ALGORITHM_CONFIG, cfg.sslTrustManagerAlgorithm());
-            props.setProperty(SecurityConfig.SECURITY_PROVIDERS_CONFIG, cfg.securityProviders());
-
-            if (cfg.isKeystoreEnabled()) {
-                props.setProperty(SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG, cfg.keystorePath());
-                props.setProperty(SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG, cfg.keystorePassword());
-                props.setProperty(SslConfigs.SSL_KEY_PASSWORD_CONFIG, cfg.keyPassword());
-                props.setProperty(
-                        SslConfigs.SSL_KEYSTORE_TYPE_CONFIG, cfg.keystoreType().toString());
-            }
-        }
-        return props.unmodifiable();
     }
 
     private EncryptionConfigs() {}
