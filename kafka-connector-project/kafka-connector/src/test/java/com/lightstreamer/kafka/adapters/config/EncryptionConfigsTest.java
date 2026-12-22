@@ -217,46 +217,35 @@ class EncryptionConfigsTest {
         assertThat(keyPassword.type()).isEqualTo(ConfType.TEXT);
     }
 
-    static EncryptionConfig encryptionConfig(
-            TestConfig config, String enableKey, boolean authEnabled, String namespace) {
+    static EncryptionConfig<WithEncryptionTestConfig> encryptionConfig(
+            WithEncryptionTestConfig config, boolean authEnabled, String namespace) {
         if (namespace.isEmpty()) {
             // This enforces code coverage for the constructor without a namespace
-            return new EncryptionConfig(config, enableKey, authEnabled);
+            return new EncryptionConfig<>(config, authEnabled);
         }
-        return new EncryptionConfig(config, enableKey, authEnabled, namespace);
+        return new EncryptionConfig<>(config, authEnabled, namespace);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
-    void shouldNotAccessEncryptionSettings(String namespace) {
-        String ENCRYPTION_ENABLE = "enable";
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(ENCRYPTION_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(
-                                EncryptionConfigs.spec(namespace), ENCRYPTION_ENABLE);
-
+    void shouldNotAccessToEncryptionSettings(String namespace) {
+        ConfigsSpec configSpec = EncryptionConfigs.spec(namespace);
         configSpec.dump();
-        TestConfig config = new TestConfig(configSpec, Map.of(ENCRYPTION_ENABLE, "false"));
-        EncryptionConfig encryptionConfig =
-                encryptionConfig(config, ENCRYPTION_ENABLE, false, namespace);
+        WithEncryptionTestConfig config = new WithEncryptionTestConfig(configSpec, Map.of(), false);
+        EncryptionConfig<WithEncryptionTestConfig> encryptionConfig =
+                encryptionConfig(config, false, namespace);
         assertThat(encryptionConfig.isEnabled()).isFalse();
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
     void shouldGetDefaultEncryptionSettingsIfNotEnabled(String namespace) {
-        String ENCRYPTION_ENABLE = "enable";
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(ENCRYPTION_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(
-                                EncryptionConfigs.spec(namespace), ENCRYPTION_ENABLE);
+        ConfigsSpec configSpec = EncryptionConfigs.spec(namespace);
+        WithEncryptionTestConfig config = new WithEncryptionTestConfig(configSpec, Map.of(), false);
 
-        TestConfig config = new TestConfig(configSpec, Map.of(ENCRYPTION_ENABLE, "false"));
         for (boolean authEnabled : new boolean[] {true, false}) {
-            EncryptionConfig encryptionConfig =
-                    encryptionConfig(config, ENCRYPTION_ENABLE, authEnabled, namespace);
+            EncryptionConfig<WithEncryptionTestConfig> encryptionConfig =
+                    encryptionConfig(config, authEnabled, namespace);
             assertThat(encryptionConfig.isEnabled()).isFalse();
             assertThat(encryptionConfig.properties())
                     .containsExactly(
@@ -268,19 +257,13 @@ class EncryptionConfigsTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
     void shouldGetDefaultEncryptionSettings(String namespace) {
-        String ENCRYPTION_ENABLE = "enable";
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(ENCRYPTION_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(
-                                EncryptionConfigs.spec(namespace), ENCRYPTION_ENABLE);
-
-        TestConfig config = new TestConfig(configSpec, Map.of(ENCRYPTION_ENABLE, "true"));
+        ConfigsSpec configSpec = EncryptionConfigs.spec(namespace);
+        WithEncryptionTestConfig config = new WithEncryptionTestConfig(configSpec, Map.of(), true);
         configSpec.dump();
 
         for (boolean authEnabled : new boolean[] {true, false}) {
-            EncryptionConfig encryptionConfig =
-                    encryptionConfig(config, ENCRYPTION_ENABLE, authEnabled, namespace);
+            EncryptionConfig<WithEncryptionTestConfig> encryptionConfig =
+                    encryptionConfig(config, authEnabled, namespace);
             assertThat(encryptionConfig.isEnabled()).isEqualTo(true);
             assertThat(encryptionConfig.isEnabled()).isTrue();
 
@@ -301,17 +284,16 @@ class EncryptionConfigsTest {
 
         // Check default keystore settings when mTLS is enabled
         config =
-                new TestConfig(
+                new WithEncryptionTestConfig(
                         configSpec,
                         Map.of(
-                                ENCRYPTION_ENABLE,
-                                "true",
                                 namespaced(namespace, EncryptionConfigs.ENABLE_MTLS),
                                 "true",
                                 namespaced(namespace, EncryptionConfigs.KEYSTORE_PATH),
-                                keyStoreFile.toAbsolutePath().toString()));
-        EncryptionConfig encryptionConfig =
-                encryptionConfig(config, ENCRYPTION_ENABLE, false, namespace);
+                                keyStoreFile.toAbsolutePath().toString()),
+                        true);
+        EncryptionConfig<WithEncryptionTestConfig> encryptionConfig =
+                encryptionConfig(config, false, namespace);
         Properties props = encryptionConfig.properties();
         assertThat(props)
                 .containsEntry(
@@ -325,22 +307,21 @@ class EncryptionConfigsTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
     void shouldOverrideEncryptionSettings(String namespace) {
-        String ENCRYPTION_ENABLE = "enable";
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(ENCRYPTION_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(
-                                EncryptionConfigs.spec(namespace), ENCRYPTION_ENABLE);
-
-        Map<String, String> updatedConfig = new HashMap<>();
-        updatedConfig.put(ENCRYPTION_ENABLE, "true");
+        ConfigsSpec configSpec = EncryptionConfigs.spec(namespace);
+        Map<String, String> settings = new HashMap<>();
 
         // Test for wrong/empty SSL_PROTOCOL
         for (String wrongProtocol : new String[] {"", "TLSv1.1"}) {
-            updatedConfig.put(namespaced(namespace, EncryptionConfigs.SSL_PROTOCOL), wrongProtocol);
+            settings.put(namespaced(namespace, EncryptionConfigs.SSL_PROTOCOL), wrongProtocol);
             ConfigException ce =
                     assertThrows(
-                            ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+                            ConfigException.class,
+                            () ->
+                                    encryptionConfig(
+                                            new WithEncryptionTestConfig(
+                                                    configSpec, settings, true),
+                                            false,
+                                            namespace));
             assertThat(ce)
                     .hasMessageThat()
                     .isEqualTo(
@@ -349,15 +330,21 @@ class EncryptionConfigsTest {
                                     + "]");
         }
         // Override SSL_PROTOCOL with a non-default value
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.SSL_PROTOCOL), "TLSv1.2");
+        settings.put(namespaced(namespace, EncryptionConfigs.SSL_PROTOCOL), "TLSv1.2");
 
         // Test for empty/wrong SSL_ENABLED_PROTOCOLS
         for (String wrongProtocols : new String[] {"", "TLSv1.1"}) {
-            updatedConfig.put(
+            settings.put(
                     namespaced(namespace, EncryptionConfigs.SSL_ENABLED_PROTOCOLS), wrongProtocols);
             ConfigException ce =
                     assertThrows(
-                            ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+                            ConfigException.class,
+                            () ->
+                                    encryptionConfig(
+                                            new WithEncryptionTestConfig(
+                                                    configSpec, settings, true),
+                                            false,
+                                            namespace));
             assertThat(ce)
                     .hasMessageThat()
                     .isEqualTo(
@@ -366,33 +353,43 @@ class EncryptionConfigsTest {
                                     + "]");
         }
         // Override SSL_ENABLED_PROTOCOLS with a non-default value
-        updatedConfig.put(
-                namespaced(namespace, EncryptionConfigs.SSL_ENABLED_PROTOCOLS), "TLSv1.3");
+        settings.put(namespaced(namespace, EncryptionConfigs.SSL_ENABLED_PROTOCOLS), "TLSv1.3");
 
         // Test for empty SSL_CIPHER_SUITES
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.SSL_CIPHER_SUITES), "");
+        settings.put(namespaced(namespace, EncryptionConfigs.SSL_CIPHER_SUITES), "");
         ConfigException ce =
                 assertThrows(
-                        ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+                        ConfigException.class,
+                        () ->
+                                encryptionConfig(
+                                        new WithEncryptionTestConfig(configSpec, settings, true),
+                                        false,
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
                         "Specify a valid value for parameter ["
                                 + namespaced(namespace, EncryptionConfigs.SSL_CIPHER_SUITES)
                                 + "]");
-        // Override SSL_CIPHER_SUITES with a non-empty (the default)  value
-        updatedConfig.put(
+        // Override SSL_CIPHER_SUITES with a non-empty (the default) value
+        settings.put(
                 namespaced(namespace, EncryptionConfigs.SSL_CIPHER_SUITES),
                 "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,TLS_RSA_WITH_AES_256_CBC_SHA");
 
         // Test for empty/wrong ENABLE_HOSTNAME_VERIFICATION
         for (String invalidValue : new String[] {"", "invalid"}) {
-            updatedConfig.put(
+            settings.put(
                     namespaced(namespace, EncryptionConfigs.ENABLE_HOSTNAME_VERIFICATION),
                     invalidValue);
             ce =
                     assertThrows(
-                            ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+                            ConfigException.class,
+                            () ->
+                                    encryptionConfig(
+                                            new WithEncryptionTestConfig(
+                                                    configSpec, settings, true),
+                                            false,
+                                            namespace));
             assertThat(ce)
                     .hasMessageThat()
                     .isEqualTo(
@@ -403,12 +400,18 @@ class EncryptionConfigsTest {
                                     + "]");
         }
         // Override ENABLE_HOSTNAME_VERIFICATION with a non-default value
-        updatedConfig.put(
-                namespaced(namespace, EncryptionConfigs.ENABLE_HOSTNAME_VERIFICATION), "true");
+        settings.put(namespaced(namespace, EncryptionConfigs.ENABLE_HOSTNAME_VERIFICATION), "true");
 
         // Test for empty TRUSTSTORE_PATH
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PATH), "");
-        ce = assertThrows(ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+        settings.put(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PATH), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                encryptionConfig(
+                                        new WithEncryptionTestConfig(configSpec, settings, true),
+                                        false,
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
@@ -416,8 +419,15 @@ class EncryptionConfigsTest {
                                 + namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PATH)
                                 + "]");
         // Test for non-existent TRUSTSTORE_PATH
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PATH), "aFile");
-        ce = assertThrows(ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+        settings.put(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PATH), "aFile");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                encryptionConfig(
+                                        new WithEncryptionTestConfig(configSpec, settings, true),
+                                        false,
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
@@ -426,16 +436,22 @@ class EncryptionConfigsTest {
                                 + "]");
 
         // Override TRUSTSTORE_PATH with a valid file path
-        updatedConfig.put(
+        settings.put(
                 namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PATH),
                 trustStoreFile.toAbsolutePath().toString());
 
         // Test for empty/wrong TRUSTSTORE_TYPE
         for (String type : new String[] {"", "INVALID_TYPE"}) {
-            updatedConfig.put(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_TYPE), type);
+            settings.put(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_TYPE), type);
             ce =
                     assertThrows(
-                            ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+                            ConfigException.class,
+                            () ->
+                                    encryptionConfig(
+                                            new WithEncryptionTestConfig(
+                                                    configSpec, settings, true),
+                                            false,
+                                            namespace));
             assertThat(ce)
                     .hasMessageThat()
                     .isEqualTo(
@@ -444,11 +460,18 @@ class EncryptionConfigsTest {
                                     + "]");
         }
         // Override TRUSTSTORE_TYPE with a non-default valid type
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_TYPE), "JKS");
+        settings.put(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_TYPE), "JKS");
 
         // Test for empty TRUSTSTORE_PASSWORD
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PASSWORD), "");
-        ce = assertThrows(ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+        settings.put(namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PASSWORD), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                encryptionConfig(
+                                        new WithEncryptionTestConfig(configSpec, settings, true),
+                                        false,
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
@@ -456,15 +479,21 @@ class EncryptionConfigsTest {
                                 + namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PASSWORD)
                                 + "]");
         // Override TRUSTSTORE_PASSWORD with a non-empty value
-        updatedConfig.put(
+        settings.put(
                 namespaced(namespace, EncryptionConfigs.TRUSTSTORE_PASSWORD), "trustore-password");
 
         // Test for empty/wrong ENABLE_MTLS
         for (String value : new String[] {"", "invalid"}) {
-            updatedConfig.put(namespaced(namespace, EncryptionConfigs.ENABLE_MTLS), value);
+            settings.put(namespaced(namespace, EncryptionConfigs.ENABLE_MTLS), value);
             ce =
                     assertThrows(
-                            ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+                            ConfigException.class,
+                            () ->
+                                    encryptionConfig(
+                                            new WithEncryptionTestConfig(
+                                                    configSpec, settings, true),
+                                            false,
+                                            namespace));
             assertThat(ce)
                     .hasMessageThat()
                     .isEqualTo(
@@ -473,11 +502,18 @@ class EncryptionConfigsTest {
                                     + "]");
         }
         // Override ENABLE_MTLS with a valid value
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.ENABLE_MTLS), "true");
+        settings.put(namespaced(namespace, EncryptionConfigs.ENABLE_MTLS), "true");
 
-        // Since ENABLE_MTLS is now set to a valid value, the next required parameter is
+        // Since ENABLE_MTLS is now set to a true, the next required parameter is
         // KEYSTORE_PATH
-        ce = assertThrows(ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                encryptionConfig(
+                                        new WithEncryptionTestConfig(configSpec, settings, true),
+                                        false,
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
@@ -486,8 +522,15 @@ class EncryptionConfigsTest {
                                 + "]");
 
         // Test for empty KEYSTORE_PATH
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.KEYSTORE_PATH), "");
-        ce = assertThrows(ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+        settings.put(namespaced(namespace, EncryptionConfigs.KEYSTORE_PATH), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                encryptionConfig(
+                                        new WithEncryptionTestConfig(configSpec, settings, true),
+                                        false,
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
@@ -495,8 +538,15 @@ class EncryptionConfigsTest {
                                 + namespaced(namespace, EncryptionConfigs.KEYSTORE_PATH)
                                 + "]");
         // Test for non-existent KEYSTORE_PATH
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.KEYSTORE_PATH), "aFile");
-        ce = assertThrows(ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+        settings.put(namespaced(namespace, EncryptionConfigs.KEYSTORE_PATH), "aFile");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                encryptionConfig(
+                                        new WithEncryptionTestConfig(configSpec, settings, true),
+                                        false,
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
@@ -504,16 +554,22 @@ class EncryptionConfigsTest {
                                 + namespaced(namespace, EncryptionConfigs.KEYSTORE_PATH)
                                 + "]");
         // Override KEYSTORE_PATH with a valid path
-        updatedConfig.put(
+        settings.put(
                 namespaced(namespace, EncryptionConfigs.KEYSTORE_PATH),
                 keyStoreFile.toAbsolutePath().toString());
 
         // Test for empty/wrong KEYSTORE_TYPE
         for (String type : new String[] {"", "INVALID_TYPE"}) {
-            updatedConfig.put(namespaced(namespace, EncryptionConfigs.KEYSTORE_TYPE), type);
+            settings.put(namespaced(namespace, EncryptionConfigs.KEYSTORE_TYPE), type);
             ce =
                     assertThrows(
-                            ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+                            ConfigException.class,
+                            () ->
+                                    encryptionConfig(
+                                            new WithEncryptionTestConfig(
+                                                    configSpec, settings, true),
+                                            false,
+                                            namespace));
             assertThat(ce)
                     .hasMessageThat()
                     .isEqualTo(
@@ -522,11 +578,18 @@ class EncryptionConfigsTest {
                                     + "]");
         }
         // Override KEYSTORE_TYPE with a non-default type
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.KEYSTORE_TYPE), "JKS");
+        settings.put(namespaced(namespace, EncryptionConfigs.KEYSTORE_TYPE), "JKS");
 
         // Test for empty KEYSTORE_PASSWORD
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.KEYSTORE_PASSWORD), "");
-        ce = assertThrows(ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+        settings.put(namespaced(namespace, EncryptionConfigs.KEYSTORE_PASSWORD), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                encryptionConfig(
+                                        new WithEncryptionTestConfig(configSpec, settings, true),
+                                        false,
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
@@ -534,12 +597,19 @@ class EncryptionConfigsTest {
                                 + namespaced(namespace, EncryptionConfigs.KEYSTORE_PASSWORD)
                                 + "]");
         // Override KEYSTORE_PASSWORD with a non-empty value
-        updatedConfig.put(
+        settings.put(
                 namespaced(namespace, EncryptionConfigs.KEYSTORE_PASSWORD), "keystore-password");
 
         // Test for empty KEY_PASSWORD
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.KEY_PASSWORD), "");
-        ce = assertThrows(ConfigException.class, () -> new TestConfig(configSpec, updatedConfig));
+        settings.put(namespaced(namespace, EncryptionConfigs.KEY_PASSWORD), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                encryptionConfig(
+                                        new WithEncryptionTestConfig(configSpec, settings, true),
+                                        false,
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
@@ -547,11 +617,12 @@ class EncryptionConfigsTest {
                                 + namespaced(namespace, EncryptionConfigs.KEY_PASSWORD)
                                 + "]");
         // Override KEY_PASSWORD with a non-empty value
-        updatedConfig.put(namespaced(namespace, EncryptionConfigs.KEY_PASSWORD), "key-password");
+        settings.put(namespaced(namespace, EncryptionConfigs.KEY_PASSWORD), "key-password");
 
-        TestConfig testConfig = new TestConfig(configSpec, updatedConfig);
-        EncryptionConfig encryptionConfig =
-                encryptionConfig(testConfig, ENCRYPTION_ENABLE, true, namespace);
+        WithEncryptionTestConfig testConfig =
+                new WithEncryptionTestConfig(configSpec, settings, true);
+        EncryptionConfig<WithEncryptionTestConfig> encryptionConfig =
+                encryptionConfig(testConfig, true, namespace);
         assertThat(encryptionConfig.properties())
                 .containsExactly(
                         CommonClientConfigs.SECURITY_PROTOCOL_CONFIG,
@@ -576,5 +647,21 @@ class EncryptionConfigsTest {
                         "keystore-password",
                         SslConfigs.SSL_KEY_PASSWORD_CONFIG,
                         "key-password");
+    }
+
+    final class WithEncryptionTestConfig extends AbstractConfig implements WithEncryption {
+
+        private final boolean encryptionEnabled;
+
+        WithEncryptionTestConfig(
+                ConfigsSpec spec, Map<String, String> configs, boolean encryptionEnabled) {
+            super(spec, configs);
+            this.encryptionEnabled = encryptionEnabled;
+        }
+
+        @Override
+        public boolean isEncryptionEnabled() {
+            return encryptionEnabled;
+        }
     }
 }
