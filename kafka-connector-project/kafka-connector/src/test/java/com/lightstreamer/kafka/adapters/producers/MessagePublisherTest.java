@@ -27,12 +27,11 @@ import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.lightstreamer.interfaces.metadata.CreditsException;
 import com.lightstreamer.kafka.adapters.config.PublisherConfig;
-import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.PayloadConverterType;
 import com.lightstreamer.kafka.adapters.producers.MessageHandler.ClientError;
 import com.lightstreamer.kafka.adapters.producers.MessagePublisher.ConfirmedHandler;
 import com.lightstreamer.kafka.adapters.pub.messages.PublishingException;
-import com.lightstreamer.kafka.adapters.pub.messages.converters.PayloadConverter;
 import com.lightstreamer.kafka.test_utils.PublisherMocks;
+import com.lightstreamer.kafka.test_utils.PublisherMocks.FakePayloadConverter;
 import com.lightstreamer.kafka.test_utils.PublisherMocks.MockProducerFactory;
 import com.lightstreamer.kafka.test_utils.PublisherMocks.ProducerListener;
 
@@ -55,38 +54,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 public class MessagePublisherTest {
-
-    static class FakePayloadConverter implements PayloadConverter {
-
-        final String name;
-
-        FakePayloadConverter() {
-            this("default");
-        }
-
-        FakePayloadConverter(String name) {
-            this.name = name;
-        }
-
-        @Override
-        public byte[] serialize(String topic, JsonNode data) {
-            throw new UnsupportedOperationException("Unimplemented method 'serialize'");
-        }
-    }
-
-    @Test
-    void shouldCreateMessageConverter() {
-        PayloadConverter fakeConverter =
-                MessagePublisher.createMessageConverter(
-                        PayloadConverterType.PROVIDED, FakePayloadConverter::new);
-        assertThat(fakeConverter).isInstanceOf(FakePayloadConverter.class);
-
-        PayloadConverter converter =
-                MessagePublisher.createMessageConverter(
-                        PayloadConverterType.JSON, FakePayloadConverter::new);
-        assertThat(converter).isNotNull();
-        assertThat(converter).isNotInstanceOf(FakePayloadConverter.class);
-    }
 
     @Test
     void shouldCreateMessagePublisher() {
@@ -133,11 +100,11 @@ public class MessagePublisherTest {
         assertThat(baseProps.get()).isNotNull();
 
         FakePayloadConverter keyPayloadConverter = (FakePayloadConverter) keySerializerRef.get();
-        assertThat(keyPayloadConverter.name).isEqualTo("key");
+        assertThat(keyPayloadConverter.name()).isEqualTo("key");
 
         FakePayloadConverter valuePayloadConverter =
                 (FakePayloadConverter) valueSerializerRef.get();
-        assertThat(valuePayloadConverter.name).isEqualTo("value");
+        assertThat(valuePayloadConverter.name()).isEqualTo("value");
     }
 
     @Test
