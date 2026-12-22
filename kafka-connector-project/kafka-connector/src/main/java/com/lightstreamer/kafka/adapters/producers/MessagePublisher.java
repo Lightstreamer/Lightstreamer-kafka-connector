@@ -31,13 +31,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.annotations.VisibleForTesting;
 import com.lightstreamer.kafka.adapters.config.PublisherConfig;
-import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.PayloadConverterType;
 import com.lightstreamer.kafka.adapters.producers.converters.JsonMessageCodec;
 import com.lightstreamer.kafka.adapters.pub.messages.ClientMessage;
 import com.lightstreamer.kafka.adapters.pub.messages.ClientMessageInfo;
 import com.lightstreamer.kafka.adapters.pub.messages.MessageHook;
 import com.lightstreamer.kafka.adapters.pub.messages.PublishingException;
-import com.lightstreamer.kafka.adapters.pub.messages.converters.PayloadConverter;
 import com.lightstreamer.kafka.common.config.DestinationConfigurations;
 
 import org.apache.kafka.clients.producer.Producer;
@@ -51,10 +49,8 @@ import org.slf4j.Logger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Supplier;
 
 /** A message handler that sends messages to the Kafka producer. */
 class MessagePublisher implements MessageHandler {
@@ -165,28 +161,17 @@ class MessagePublisher implements MessageHandler {
         this.messageHook = messageHook;
 
         Serializer<JsonNode> keySerializer =
-                createMessageConverter(
-                        config.getMessageKeyPayloadConverter(), messageHook::createKeyConverter);
+                JsonMessageCodec.lookup(config, messageHook::createKeyConverter, true);
+
         Serializer<JsonNode> valueSerializer =
-                createMessageConverter(
-                        config.getMessageValuePayloadConverter(),
-                        messageHook::createValueConverter);
+                JsonMessageCodec.lookup(config, messageHook::createValueConverter, false);
+
         Map<String, Object> producerConfig = config.producerConfigs();
-        keySerializer.configure(producerConfig, true);
-        valueSerializer.configure(producerConfig, false);
         this.producer =
                 producerFactory.createProducer(producerConfig, keySerializer, valueSerializer);
         this.confirmationModeHandler =
                 ConfirmationModeHandler.from(config.isSendConfirmationEnable(), logger);
         this.destinationConfigs = config.getDestinationConfigurations();
-    }
-
-    static PayloadConverter createMessageConverter(
-            PayloadConverterType type, Supplier<PayloadConverter> providedConverterSupplier) {
-        return switch (type) {
-            case PROVIDED -> Objects.requireNonNull(providedConverterSupplier.get());
-            default -> JsonMessageCodec.lookup(type);
-        };
     }
 
     @Override
@@ -244,8 +229,13 @@ class MessagePublisher implements MessageHandler {
     CompletableFuture<String> sendToTopic(String t, ClientMessage clientMessage, String message) {
         CompletableFuture<String> topicFuture = new CompletableFuture<>();
         logger.atDebug().log("Sending message to topic [{}]: [{}]...", t, message);
+        // A JSON null key is equivalent to an omitted key, so it is published as a null Kafka key.
+        JsonNode key = clientMessage.key();
+        if (key != null && key.isNull()) {
+            key = null;
+        }
         ProducerRecord<JsonNode, JsonNode> record =
-                new ProducerRecord<>(t, clientMessage.key(), clientMessage.value());
+                new ProducerRecord<>(t, key, clientMessage.value());
         try {
             producer.send(
                     record,
