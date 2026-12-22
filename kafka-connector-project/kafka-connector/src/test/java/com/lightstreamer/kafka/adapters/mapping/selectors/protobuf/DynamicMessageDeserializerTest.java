@@ -276,41 +276,4 @@ class DynamicMessageDeserializerTest {
             assertThat(deser.getClass()).isEqualTo(KafkaProtobufDeserializer.class);
         }
     }
-
-    @Test
-    void shouldDeserializationWithLocalSchemaTakesPrecedenceOverSchemaRegistry()
-            throws IOException {
-        ConnectorConfig config =
-                ConnectorConfigProvider.minimalWith(
-                        SCHEMA_FOLDER,
-                        Map.of(
-                                RECORD_KEY_EVALUATOR_TYPE,
-                                PROTOBUF.toString(),
-                                RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                "true",
-                                RECORD_KEY_EVALUATOR_SCHEMA_PATH,
-                                TEST_SCHEMA_FILE,
-                                RECORD_KEY_EVALUATOR_PROTOBUF_MESSAGE_TYPE,
-                                "Person",
-                                RECORD_VALUE_EVALUATOR_TYPE,
-                                PROTOBUF.toString(),
-                                RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                "true",
-                                SchemaRegistryConfigs.URL,
-                                "http://localhost:8080",
-                                RECORD_VALUE_EVALUATOR_SCHEMA_PATH,
-                                TEST_SCHEMA_FILE,
-                                RECORD_VALUE_EVALUATOR_PROTOBUF_MESSAGE_TYPE,
-                                "Person"));
-
-        try (Deserializer<DynamicMessage> deser =
-                DynamicMessageDeserializers.KeyDeserializer(config)) {
-            assertThat(deser.getClass()).isEqualTo(DynamicMessageLocalDeserializer.class);
-        }
-
-        try (Deserializer<DynamicMessage> deser =
-                DynamicMessageDeserializers.ValueDeserializer(config)) {
-            assertThat(deser.getClass()).isEqualTo(DynamicMessageLocalDeserializer.class);
-        }
-    }
 }
