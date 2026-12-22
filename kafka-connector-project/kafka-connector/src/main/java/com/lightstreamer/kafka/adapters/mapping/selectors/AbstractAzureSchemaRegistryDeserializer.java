@@ -20,15 +20,16 @@ package com.lightstreamer.kafka.adapters.mapping.selectors;
 import com.azure.core.credential.TokenCredential;
 import com.azure.identity.ClientSecretCredentialBuilder;
 import com.lightstreamer.kafka.adapters.config.ConnectorConfig;
+import com.lightstreamer.kafka.adapters.config.SchemaRegistryConfig;
 
 import org.apache.kafka.common.serialization.Deserializer;
 
 public abstract class AbstractAzureSchemaRegistryDeserializer<T> implements Deserializer<T> {
 
-    private final ConnectorConfig config;
+    private final SchemaRegistryConfig<ConnectorConfig> config;
     private final TokenCredential tokenCredential;
 
-    public AbstractAzureSchemaRegistryDeserializer(ConnectorConfig config) {
+    public AbstractAzureSchemaRegistryDeserializer(SchemaRegistryConfig<ConnectorConfig> config) {
         this.config = config;
         tokenCredential =
                 new ClientSecretCredentialBuilder()
@@ -38,7 +39,7 @@ public abstract class AbstractAzureSchemaRegistryDeserializer<T> implements Dese
                         .build();
     }
 
-    protected ConnectorConfig getConfig() {
+    protected SchemaRegistryConfig<ConnectorConfig> getConfig() {
         return config;
     }
 
