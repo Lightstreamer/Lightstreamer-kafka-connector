@@ -144,4 +144,26 @@ public class PublisherMocks {
             return future;
         }
     }
+
+    public static class FakePayloadConverter implements PayloadConverter {
+
+        final String name;
+
+        public FakePayloadConverter() {
+            this("default");
+        }
+
+        public FakePayloadConverter(String name) {
+            this.name = name;
+        }
+
+        public String name() {
+            return name;
+        }
+
+        @Override
+        public byte[] serialize(String topic, JsonNode data) {
+            throw new UnsupportedOperationException("Unimplemented method 'serialize'");
+        }
+    }
 }
