@@ -27,6 +27,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lightstreamer.kafka.adapters.config.ConnectorConfig;
+import com.lightstreamer.kafka.adapters.config.SchemaRegistryConfig;
 import com.lightstreamer.kafka.adapters.mapping.selectors.AbstractAzureSchemaRegistryDeserializer;
 import com.lightstreamer.kafka.adapters.mapping.selectors.AbstractLocalSchemaDeserializer;
 
@@ -55,7 +56,7 @@ public class JsonNodeDeserializers {
         private ObjectMapper mapper;
         private SchemaRegistryAsyncClient client;
 
-        JsonNodeAzureSchemaRegistryDeserializer(ConnectorConfig config) {
+        JsonNodeAzureSchemaRegistryDeserializer(SchemaRegistryConfig<ConnectorConfig> config) {
             super(config);
         }
 
@@ -197,13 +198,12 @@ public class JsonNodeDeserializers {
     }
 
     private static Deserializer<JsonNode> newDeserializer(ConnectorConfig config, boolean isKey) {
-        if ((isKey && config.hasKeySchemaFile()) || (!isKey && config.hasValueSchemaFile())) {
+        if (config.hasSchemaPath(isKey)) {
             return new JsonNodeLocalSchemaDeserializer(config);
         }
-        if ((isKey && config.isSchemaRegistryEnabledForKey())
-                || (!isKey && config.isSchemaRegistryEnabledForValue())) {
-            if (AZURE.equals(config.schemaRegistryProvider())) {
-                return new JsonNodeAzureSchemaRegistryDeserializer(config);
+        if (config.isSchemaRegistryEnabled(isKey)) {
+            if (AZURE.equals(config.schemaRegistryConfig().schemaRegistryProvider())) {
+                return new JsonNodeAzureSchemaRegistryDeserializer(config.schemaRegistryConfig());
             }
             return new KafkaJsonSchemaDeserializer<>();
         }
