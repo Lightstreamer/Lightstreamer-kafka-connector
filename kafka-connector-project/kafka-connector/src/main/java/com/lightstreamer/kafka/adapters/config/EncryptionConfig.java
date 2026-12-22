@@ -31,33 +31,32 @@ import org.apache.kafka.common.config.SslConfigs;
 
 import java.util.Properties;
 
-public class EncryptionConfig {
+public class EncryptionConfig<T extends Config & WithEncryption> {
 
-    private final AbstractConfig parentConfig;
+    private final T parentConfig;
     private final String namespace;
-    private final String enablingConfig;
     private final boolean authEnabled;
     private final Properties properties;
 
-    EncryptionConfig(
-            AbstractConfig parentConfig,
-            String enablingConfig,
-            boolean authEnabled,
-            String namespace) {
+    EncryptionConfig(T parentConfig, boolean authEnabled, String namespace) {
         this.parentConfig = parentConfig;
-        this.enablingConfig = enablingConfig;
         this.authEnabled = authEnabled;
         this.namespace = namespace;
         this.properties = initProperties();
     }
 
-    EncryptionConfig(AbstractConfig parentConfig, String enablingConfig, boolean authEnabled) {
-        this(parentConfig, enablingConfig, authEnabled, "");
+    EncryptionConfig(T parentConfig, boolean authEnabled) {
+        this(parentConfig, authEnabled, "");
+    }
+
+    public boolean isEnabled() {
+        return parentConfig.isEncryptionEnabled();
     }
 
     private Properties initProperties() {
         NonNullKeyProperties props = new NonNullKeyProperties();
-        SecurityProtocol protocol = SecurityProtocol.retrieve(isEnabled(), authEnabled);
+        SecurityProtocol protocol =
+                SecurityProtocol.retrieve(parentConfig.isEncryptionEnabled(), authEnabled);
         props.setProperty(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, protocol.toString());
         if (isEnabled()) {
             props.setProperty(SslConfigs.SSL_PROTOCOL_CONFIG, sslProtocol().toString());
@@ -87,10 +86,6 @@ public class EncryptionConfig {
             }
         }
         return props.unmodifiable();
-    }
-
-    public boolean isEnabled() {
-        return parentConfig.getBoolean(enablingConfig);
     }
 
     public Properties properties() {
