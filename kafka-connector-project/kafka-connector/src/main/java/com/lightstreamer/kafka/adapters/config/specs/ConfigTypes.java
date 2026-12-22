@@ -210,6 +210,17 @@ public interface ConfigTypes {
             return this == type;
         }
 
+        /**
+         * Indicates whether this evaluator type can be backed by a schema, either loaded from a
+         * local file or retrieved from a Schema Registry.
+         *
+         * @return {@code true} if this type is {@code AVRO}, {@code JSON} or {@code PROTOBUF},
+         *     {@code false} otherwise
+         */
+        public boolean isSchemaBased() {
+            return this == AVRO || this == JSON || this == PROTOBUF;
+        }
+
         public static Set<String> names() {
             return enumNames(values());
         }
