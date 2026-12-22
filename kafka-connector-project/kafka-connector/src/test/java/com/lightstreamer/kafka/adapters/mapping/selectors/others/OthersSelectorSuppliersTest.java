@@ -102,6 +102,21 @@ class OthersSelectorSuppliersTest {
                 arguments(UUID, Serdes.UUID().deserializer().getClass()));
     }
 
+    // Schema Registry settings are only accepted (and required) for schema-based evaluators.
+    private static Map<String, String> schemaConfig(
+            String typeKey, String registryEnableKey, EvaluatorType type) {
+        if (!type.isSchemaBased()) {
+            return Map.of(typeKey, type.toString());
+        }
+        return Map.of(
+                typeKey,
+                type.toString(),
+                registryEnableKey,
+                "true",
+                SchemaRegistryConfigs.URL,
+                "http://localhost:8081");
+    }
+
     @Test
     void shouldConfigWithDefaults() {
         ConnectorConfig config = ConnectorConfigProvider.minimal(adapterDir.toString());
@@ -127,18 +142,13 @@ class OthersSelectorSuppliersTest {
     @ParameterizedTest
     @EnumSource(names = {"PROTOBUF", "AVRO", "JSON", "KVP"})
     void shouldNotMakeKeySelectorSupplier(EvaluatorType type) throws ExtractionException {
-        // Create a minimal configuration with additional schema registry settings to enable
-        // schema based evaluators i.e., PROTOBUF, AVRO.
         ConnectorConfig config =
                 ConnectorConfigProvider.minimalWith(
                         adapterDir.toString(),
-                        Map.of(
+                        schemaConfig(
                                 RECORD_KEY_EVALUATOR_TYPE,
-                                type.toString(),
                                 RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                "true",
-                                SchemaRegistryConfigs.URL,
-                                "http://localhost:8081"));
+                                type));
         OthersSelectorSuppliers s = new OthersSelectorSuppliers(config);
         IllegalArgumentException ie =
                 assertThrows(IllegalArgumentException.class, () -> s.makeKeySelectorSupplier());
@@ -204,18 +214,13 @@ class OthersSelectorSuppliersTest {
     @ParameterizedTest
     @EnumSource(names = {"PROTOBUF", "AVRO", "JSON", "KVP"})
     void shouldNotMakeValueSelectorSupplier(EvaluatorType type) throws ExtractionException {
-        // Create a minimal configuration with additional schema registry settings to enable
-        // schema based evaluators i.e., PROTOBUF, AVRO.
         ConnectorConfig config =
                 ConnectorConfigProvider.minimalWith(
                         adapterDir.toString(),
-                        Map.of(
+                        schemaConfig(
                                 RECORD_VALUE_EVALUATOR_TYPE,
-                                type.toString(),
                                 RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                "true",
-                                SchemaRegistryConfigs.URL,
-                                "http://localhost:8081"));
+                                type));
         OthersSelectorSuppliers s = new OthersSelectorSuppliers(config);
         IllegalArgumentException ie =
                 assertThrows(IllegalArgumentException.class, () -> s.makeValueSelectorSupplier());
