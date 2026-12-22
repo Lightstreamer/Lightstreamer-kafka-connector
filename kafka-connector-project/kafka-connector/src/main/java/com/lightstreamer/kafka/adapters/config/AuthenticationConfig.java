@@ -26,22 +26,20 @@ import org.apache.kafka.common.config.SaslConfigs;
 import java.util.Objects;
 import java.util.Properties;
 
-public class AuthenticationConfig {
+public class AuthenticationConfig<T extends Config & WithAuthentication> {
 
-    private final AbstractConfig parentConfig;
+    private final T parentConfig;
     private final String namespace;
-    private final String enablingConfig;
     private final Properties properties;
 
-    AuthenticationConfig(AbstractConfig parentConfig, String enablingConfig, String namespace) {
+    AuthenticationConfig(T parentConfig, String namespace) {
         this.parentConfig = parentConfig;
-        this.enablingConfig = enablingConfig;
         this.namespace = namespace;
         properties = initProps();
     }
 
-    AuthenticationConfig(AbstractConfig parentConfig, String enablingConfig) {
-        this(parentConfig, enablingConfig, "");
+    AuthenticationConfig(T parentConfig) {
+        this(parentConfig, "");
     }
 
     public Properties properties() {
@@ -243,7 +241,7 @@ public class AuthenticationConfig {
     }
 
     public boolean isEnabled() {
-        return parentConfig.getBoolean(enablingConfig);
+        return parentConfig.isAuthenticationEnabled();
     }
 
     private SaslMechanism authenticationMechanism() {
