@@ -46,14 +46,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-abstract sealed class AbstractConfig permits GlobalConfig, ConnectorConfig, PublisherConfig {
+public abstract class AbstractConfig implements Config {
 
     public static final String ADAPTERS_CONF_ID = "adapters_conf.id";
 
     private final ConfigsSpec configSpec;
     private final Map<String, String> configuration;
 
-    AbstractConfig(ConfigsSpec spec, Map<String, String> configs) {
+    protected AbstractConfig(ConfigsSpec spec, Map<String, String> configs) {
         configSpec = spec;
         configuration = Collections.unmodifiableMap(configSpec.parse(configs));
     }
@@ -106,6 +106,12 @@ abstract sealed class AbstractConfig permits GlobalConfig, ConnectorConfig, Publ
         return get(configKey, THREADS, false);
     }
 
+    /**
+     * (non-Javadoc)
+     *
+     * @see com.lightstreamer.kafka.adapters.config.Config#getText(java.lang.String)
+     */
+    @Override
     public final String getText(String configKey) {
         return get(configKey, TEXT, false);
     }
@@ -114,7 +120,7 @@ abstract sealed class AbstractConfig permits GlobalConfig, ConnectorConfig, Publ
         return get(configKey, TEXT, forceRequired);
     }
 
-    protected final List<String> getTextList(String configKey) {
+    public final List<String> getTextList(String configKey) {
         return getTextList(configKey, false);
     }
 
@@ -134,16 +140,18 @@ abstract sealed class AbstractConfig permits GlobalConfig, ConnectorConfig, Publ
         return get(configKey, BOOL, false);
     }
 
+    /**
+     * (non-Javadoc)
+     *
+     * @see com.lightstreamer.kafka.adapters.config.Config#getBoolean(java.lang.String)
+     */
+    @Override
     public final boolean getBoolean(String configKey) {
         return get(configKey, BOOL, true).equals(Boolean.TRUE.toString());
     }
 
     public final String getHost(String configKey) {
         return get(configKey, HOST, false);
-    }
-
-    public final String getUrl(String configKey, boolean forceRequired) {
-        return get(configKey, URL, forceRequired);
     }
 
     public final String getUrl(String configKey) {
@@ -166,7 +174,7 @@ abstract sealed class AbstractConfig permits GlobalConfig, ConnectorConfig, Publ
         return get(configKey, FILE, forceRequired);
     }
 
-    protected final String get(String key, Type type, boolean forceRequired) {
+    public final String get(String key, Type type, boolean forceRequired) {
         ConfParameter param = configSpec.findParameter(key);
         if (param != null && param.type().equals(type)) {
             String value = configuration.get(key);
