@@ -55,19 +55,17 @@ import static org.apache.kafka.clients.consumer.ConsumerConfig.REQUEST_TIMEOUT_M
 import static org.apache.kafka.clients.consumer.ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG;
 import static org.apache.kafka.clients.consumer.ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.lightstreamer.interfaces.metadata.Mode;
 import com.lightstreamer.kafka.adapters.commons.NonNullKeyProperties;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.ConsumerMode;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.EvaluatorType;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.ItemSnapshotEnabledMode;
-import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.KeystoreType;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.RecordConsumeFrom;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.RecordConsumeWithOrderStrategy;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.RecordErrorHandlingStrategy;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SaslMechanism;
-import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SchemaRegistryProvider;
-import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SslProtocol;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.EnablingKey;
@@ -78,6 +76,8 @@ import com.lightstreamer.kafka.common.config.TopicConfigurations.TopicMappingCon
 import com.lightstreamer.kafka.common.mapping.selectors.Expressions.Constant;
 import com.lightstreamer.kafka.common.mapping.selectors.Expressions.ExtractionExpression;
 import com.lightstreamer.kafka.common.utils.Split;
+
+import io.confluent.kafka.serializers.json.KafkaJsonSchemaDeserializerConfig;
 
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.admin.AdminClientConfig;
@@ -102,7 +102,8 @@ import java.util.stream.Collectors;
  *
  * @see AbstractConfig
  */
-public final class ConnectorConfig extends AbstractConfig {
+public final class ConnectorConfig extends AbstractConfig
+        implements WithAuthentication, WithEncryption, WithSchemaRegistry {
 
     public static final String ENABLE = "enable";
 
@@ -169,9 +170,9 @@ public final class ConnectorConfig extends AbstractConfig {
 
     public static final String RECORD_CONSUME_WITH_NUM_THREADS = "record.consume.with.num.threads";
 
-    public static final String ENCRYPTION_ENABLE = "encryption.enable";
+    public static final String ENCRYPTION_ENABLE = CommonConfigs.ENCRYPTION_ENABLE;
 
-    public static final String AUTHENTICATION_ENABLE = "authentication.enable";
+    public static final String AUTHENTICATION_ENABLE = CommonConfigs.AUTHENTICATION_ENABLE;
 
     public static final String RECORD_CONSUME_FROM = "record.consume.from";
 
@@ -462,22 +463,28 @@ public final class ConnectorConfig extends AbstractConfig {
                                         RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE));
     }
 
+    private final EncryptionConfig<ConnectorConfig> encryptionConfig;
+    private final AuthenticationConfig<ConnectorConfig> authenticationConfig;
     private final Properties consumerProps;
     private final ItemTemplateConfigs itemTemplateConfigs;
     private final List<TopicMappingConfig> topicMappings;
+    private final FieldConfigs fieldConfigs;
+    private final SchemaRegistryConfig<ConnectorConfig> schemaRegistryConfig;
 
-    private FieldConfigs fieldConfigs;
     private RecordErrorHandlingStrategy effectiveErrorStrategy;
     private Optional<Mode> subscriptionMode;
 
     private ConnectorConfig(ConfigsSpec spec, Map<String, String> configs) throws ConfigException {
         super(spec, configs);
+        authenticationConfig = new AuthenticationConfig<>(this);
+        encryptionConfig = new EncryptionConfig<>(this, isAuthenticationEnabled());
+        schemaRegistryConfig = new SchemaRegistryConfig<>(this);
         consumerProps = initProps();
         itemTemplateConfigs = ItemTemplateConfigs.from(getValues(ITEM_TEMPLATE));
-        Map<String, String> topicMappings = getValues(TOPIC_MAPPING, MAP_TO_ITEMS_SUFFIX);
-        Map<String, String> partitionMappings =
-                getValues(TOPIC_MAPPING, MAP_FROM_PARTITIONS_SUFFIX);
-        this.topicMappings = TopicMappingConfig.from(topicMappings, partitionMappings);
+        topicMappings =
+                TopicMappingConfig.from(
+                        getValues(TOPIC_MAPPING, MAP_TO_ITEMS_SUFFIX),
+                        getValues(TOPIC_MAPPING, MAP_FROM_PARTITIONS_SUFFIX));
         fieldConfigs = FieldConfigs.from(getValues(FIELD_MAPPING));
         postValidate();
     }
@@ -504,31 +511,61 @@ public final class ConnectorConfig extends AbstractConfig {
     private void checkSchemaConfig(boolean isKey) {
         String schemaPathKey =
                 isKey ? RECORD_KEY_EVALUATOR_SCHEMA_PATH : RECORD_VALUE_EVALUATOR_SCHEMA_PATH;
-        String evaluatorKey = isKey ? RECORD_KEY_EVALUATOR_TYPE : RECORD_VALUE_EVALUATOR_TYPE;
         String schemaEnabledKey =
                 isKey
                         ? RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE
                         : RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE;
-        EvaluatorType evaluatorType = getEvaluator(evaluatorKey);
-        if (evaluatorType == EvaluatorType.AVRO || evaluatorType == EvaluatorType.PROTOBUF) {
-            if (!getBoolean(schemaEnabledKey)) {
-                try {
-                    getFile(schemaPathKey, true);
-                } catch (ConfigException ce) {
-                    throw new ConfigException(
-                            "Specify a valid file path for [%s] or set [%s] to true"
-                                    .formatted(schemaPathKey, schemaEnabledKey));
-                }
-                if (EvaluatorType.PROTOBUF.equals(evaluatorType)) {
-                    String messageTypeKey =
-                            isKey
-                                    ? RECORD_KEY_EVALUATOR_PROTOBUF_MESSAGE_TYPE
-                                    : RECORD_VALUE_EVALUATOR_PROTOBUF_MESSAGE_TYPE;
-                    getText(messageTypeKey, true);
-                }
-                return;
+        String protobufMessageTypeKey =
+                isKey
+                        ? RECORD_KEY_EVALUATOR_PROTOBUF_MESSAGE_TYPE
+                        : RECORD_VALUE_EVALUATOR_PROTOBUF_MESSAGE_TYPE;
+        EvaluatorType evaluatorType = getEvaluator(isKey);
+        // File existence is already enforced by the spec, so a non-null value is a valid file.
+        boolean hasSchemaPath = hasSchemaPath(isKey);
+        boolean registryEnabled = isSchemaRegistryEnabled(isKey);
+
+        if (!evaluatorType.isSchemaBased()) {
+            // Schema settings would be silently ignored for these types; reject them so that a
+            // misconfiguration (e.g. a forgotten evaluator type) does not go unnoticed.
+            if (hasSchemaPath || registryEnabled) {
+                throw new ConfigException(
+                        "Schema settings are not applicable to evaluator type [%s] of the record %s: parameters [%s] and [%s] are supported only for AVRO, JSON and PROTOBUF"
+                                .formatted(
+                                        evaluatorType,
+                                        isKey ? "key" : "value",
+                                        schemaPathKey,
+                                        schemaEnabledKey));
             }
-            if (EvaluatorType.PROTOBUF.equals(evaluatorType) && isAzureSchemaRegistryEnabled()) {
+            return;
+        }
+
+        // For a given key or value, the two schema sources are mutually exclusive.
+        if (hasSchemaPath && registryEnabled) {
+            throw new ConfigException(
+                    "Parameters [%s] and [%s] are mutually exclusive"
+                            .formatted(schemaPathKey, schemaEnabledKey));
+        }
+
+        if (evaluatorType == EvaluatorType.JSON) {
+            // Both schema sources are optional: without any, records are parsed as plain JSON.
+            return;
+        }
+
+        // AVRO and PROTOBUF require a schema source.
+        if (!hasSchemaPath && !registryEnabled) {
+            throw new ConfigException(
+                    "Specify a valid file path for [%s] or set [%s] to true"
+                            .formatted(schemaPathKey, schemaEnabledKey));
+        }
+
+        if (evaluatorType == EvaluatorType.PROTOBUF) {
+            if (hasSchemaPath) {
+                if (getProtobufMessageType(isKey) == null) {
+                    throw new ConfigException(
+                            "Parameter [%s] is required if [%s] is set"
+                                    .formatted(protobufMessageTypeKey, schemaPathKey));
+                }
+            } else if (schemaRegistryConfig().isAzureEnabled()) {
                 throw new ConfigException(
                         "Schema registry provider [AZURE] does not support Protobuf schema evaluation for record %s"
                                 .formatted(isKey ? "key" : "value"));
@@ -648,6 +685,14 @@ public final class ConnectorConfig extends AbstractConfig {
         }
         properties.setProperty(KEY_DESERIALIZER_CLASS_CONFIG, KAFKA_BYTE_ARRAY_DESERIALIZER);
         properties.setProperty(VALUE_DESERIALIZER_CLASS_CONFIG, KAFKA_BYTE_ARRAY_DESERIALIZER);
+        if (getKeyEvaluator().equals(EvaluatorType.JSON)) {
+            properties.setProperty(
+                    KafkaJsonSchemaDeserializerConfig.JSON_KEY_TYPE, JsonNode.class.getName());
+        }
+        if (getValueEvaluator().equals(EvaluatorType.JSON)) {
+            properties.setProperty(
+                    KafkaJsonSchemaDeserializerConfig.JSON_VALUE_TYPE, JsonNode.class.getName());
+        }
         properties.setProperty(CLIENT_ID_CONFIG, get(CONSUMER_CLIENT_ID, BLANKABLE_TEXT, false));
         properties.setProperty(
                 METADATA_MAX_AGE_CONFIG, getPositiveLongStr(CONSUMER_METADATA_MAX_AGE_CONFIG));
@@ -683,10 +728,9 @@ public final class ConnectorConfig extends AbstractConfig {
                 getNonNegativeIntStr(CONSUMER_DEFAULT_API_TIMEOUT_MS_CONFIG));
         properties.setProperty(AdminClientConfig.RETRIES_CONFIG, getIntStr(CONSUMER_RETRIES));
 
-        properties.putAll(EncryptionConfigs.addEncryption(this));
-        properties.putAll(BrokerAuthenticationConfigs.addAuthentication(this));
-        properties.putAll(SchemaRegistryConfigs.addSchemaRegistry(this));
-
+        properties.putAll(encryptionConfig.properties());
+        properties.putAll(authenticationConfig.properties());
+        properties.putAll(schemaRegistryConfig.properties());
         return properties.unmodifiable();
     }
 
@@ -743,8 +787,8 @@ public final class ConnectorConfig extends AbstractConfig {
         return EvaluatorType.valueOf(get(RECORD_VALUE_EVALUATOR_TYPE, EVALUATOR, false));
     }
 
-    public final EvaluatorType getEvaluator(String configKey) {
-        return EvaluatorType.valueOf(get(configKey, EVALUATOR, false));
+    public final EvaluatorType getEvaluator(boolean isKey) {
+        return isKey ? getKeyEvaluator() : getValueEvaluator();
     }
 
     public final RecordConsumeFrom getRecordConsumeFrom() {
@@ -782,28 +826,21 @@ public final class ConnectorConfig extends AbstractConfig {
         return Integer.parseInt(getThreads(RECORD_CONSUME_WITH_NUM_THREADS));
     }
 
-    public boolean hasKeySchemaFile() {
-        return getFile(RECORD_KEY_EVALUATOR_SCHEMA_PATH) != null;
+    public boolean hasSchemaPath(boolean key) {
+        return key
+                ? getFile(RECORD_KEY_EVALUATOR_SCHEMA_PATH) != null
+                : getFile(RECORD_VALUE_EVALUATOR_SCHEMA_PATH) != null;
     }
 
-    public boolean isSchemaRegistryEnabledForKey() {
-        return getBoolean(RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE);
+    public boolean isSchemaRegistryEnabled(boolean key) {
+        return key
+                ? getBoolean(RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE)
+                : getBoolean(RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE);
     }
 
-    public boolean hasValueSchemaFile() {
-        return getFile(RECORD_VALUE_EVALUATOR_SCHEMA_PATH) != null;
-    }
-
-    public boolean isSchemaRegistryEnabledForValue() {
-        return getBoolean(RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE);
-    }
-
-    public boolean hasSchemaFile() {
-        return hasKeySchemaFile() || hasValueSchemaFile();
-    }
-
+    @Override
     public boolean isSchemaRegistryEnabled() {
-        return isSchemaRegistryEnabledForKey() || isSchemaRegistryEnabledForValue();
+        return isSchemaRegistryEnabled(true) || isSchemaRegistryEnabled(false);
     }
 
     public String getMetadataAdapterName() {
@@ -818,30 +855,6 @@ public final class ConnectorConfig extends AbstractConfig {
         return getBoolean(ENABLE);
     }
 
-    public boolean isEncryptionEnabled() {
-        return getBoolean(ENCRYPTION_ENABLE);
-    }
-
-    public boolean isKeystoreEnabled() {
-        checkEncryptionEnabled();
-        return getBoolean(EncryptionConfigs.ENABLE_MTLS);
-    }
-
-    private void checkEncryptionEnabled() {
-        if (!isEncryptionEnabled()) {
-            throw new ConfigException(
-                    "Encryption is not enabled. Check parameter [%s]".formatted(ENCRYPTION_ENABLE));
-        }
-    }
-
-    private void checkKeystoreEnabled() {
-        if (!isKeystoreEnabled()) {
-            throw new ConfigException(
-                    "Key store is not enabled. Check parameter [%s]"
-                            .formatted(EncryptionConfigs.ENABLE_MTLS));
-        }
-    }
-
     private void checkAuthenticationEnabled() {
         if (!isAuthenticationEnabled()) {
             throw new ConfigException(
@@ -850,78 +863,12 @@ public final class ConnectorConfig extends AbstractConfig {
         }
     }
 
-    public List<SslProtocol> enabledProtocols() {
-        return SslProtocol.fromValueStr(enabledProtocolsAsStr());
+    @Override
+    public boolean isEncryptionEnabled() {
+        return getBoolean(ENCRYPTION_ENABLE);
     }
 
-    public String enabledProtocolsAsStr() {
-        checkEncryptionEnabled();
-        return get(EncryptionConfigs.SSL_ENABLED_PROTOCOLS, ConfType.SSL_ENABLED_PROTOCOLS, false);
-    }
-
-    public SslProtocol sslProtocol() {
-        checkEncryptionEnabled();
-        return SslProtocol.fromName(
-                get(EncryptionConfigs.SSL_PROTOCOL, ConfType.SSL_PROTOCOL, false));
-    }
-
-    public KeystoreType truststoreType() {
-        checkEncryptionEnabled();
-        return KeystoreType.valueOf(
-                get(EncryptionConfigs.TRUSTSTORE_TYPE, ConfType.KEYSTORE_TYPE, false));
-    }
-
-    public String truststorePath() {
-        checkEncryptionEnabled();
-        return getFile(EncryptionConfigs.TRUSTSTORE_PATH);
-    }
-
-    public String truststorePassword() {
-        checkEncryptionEnabled();
-        return getText(EncryptionConfigs.TRUSTSTORE_PASSWORD);
-    }
-
-    public List<String> cipherSuites() {
-        checkEncryptionEnabled();
-        return getTextList(EncryptionConfigs.SSL_CIPHER_SUITES);
-    }
-
-    public String cipherSuitesAsStr() {
-        checkEncryptionEnabled();
-        return get(EncryptionConfigs.SSL_CIPHER_SUITES, ConfType.TEXT_LIST, false);
-    }
-
-    public String sslProvider() {
-        checkEncryptionEnabled();
-        return getText(EncryptionConfigs.SSL_PROVIDER);
-    }
-
-    public boolean isHostNameVerificationEnabled() {
-        checkEncryptionEnabled();
-        return getBoolean(EncryptionConfigs.ENABLE_HOSTNAME_VERIFICATION);
-    }
-
-    public KeystoreType keystoreType() {
-        checkKeystoreEnabled();
-        return KeystoreType.valueOf(
-                get(EncryptionConfigs.KEYSTORE_TYPE, ConfType.KEYSTORE_TYPE, false));
-    }
-
-    public String keystorePath() {
-        checkKeystoreEnabled();
-        return getFile(EncryptionConfigs.KEYSTORE_PATH);
-    }
-
-    public String keystorePassword() {
-        checkKeystoreEnabled();
-        return getText(EncryptionConfigs.KEYSTORE_PASSWORD);
-    }
-
-    public String keyPassword() {
-        checkKeystoreEnabled();
-        return getText(EncryptionConfigs.KEY_PASSWORD);
-    }
-
+    @Override
     public boolean isAuthenticationEnabled() {
         return getBoolean(AUTHENTICATION_ENABLE);
     }
@@ -1018,203 +965,6 @@ public final class ConnectorConfig extends AbstractConfig {
         return getText(BrokerAuthenticationConfigs.AWS_MSK_IAM_STS_REGION);
     }
 
-    private void checkSchemaRegistryEnabled() {
-        if (!isSchemaRegistryEnabled()) {
-            throw new ConfigException(
-                    "Neither parameter [%s] nor parameter [%s] are enabled"
-                            .formatted(
-                                    RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                    RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE));
-        }
-    }
-
-    public String schemaRegistryUrl() {
-        checkSchemaRegistryEnabled();
-        return getUrl(SchemaRegistryConfigs.URL);
-    }
-
-    private void checkConfluentSchemaRegistryEnabled() {
-        if (!isConfluentSchemaRegistryEnabled()) {
-            throw new ConfigException(
-                    "Parameter [%s] is not set to [%s]"
-                            .formatted(
-                                    SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER,
-                                    SchemaRegistryProvider.CONFLUENT));
-        }
-    }
-
-    private boolean isConfluentSchemaRegistryEnabled() {
-        return SchemaRegistryProvider.CONFLUENT.equals(schemaRegistryProvider());
-    }
-
-    private void checkAzureSchemaRegistryEnabled() {
-        if (!isAzureSchemaRegistryEnabled()) {
-            throw new ConfigException(
-                    "Parameter [%s] is not set to [%s]"
-                            .formatted(
-                                    SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER,
-                                    SchemaRegistryProvider.AZURE));
-        }
-    }
-
-    private boolean isAzureSchemaRegistryEnabled() {
-        return SchemaRegistryProvider.AZURE.equals(schemaRegistryProvider());
-    }
-
-    public boolean isConfluentSchemaRegistryEncryptionEnabled() {
-        checkConfluentSchemaRegistryEnabled();
-        return schemaRegistryUrl().startsWith("https");
-    }
-
-    private void checkConfluentSchemaRegistryEncryptionEnabled() {
-        checkConfluentSchemaRegistryEnabled();
-        if (!isConfluentSchemaRegistryEncryptionEnabled()) {
-            throw new ConfigException(
-                    "Parameter [%s] is not set to https protocol"
-                            .formatted(SchemaRegistryConfigs.URL));
-        }
-    }
-
-    public List<SslProtocol> confluentSchemaRegistryEnabledProtocols() {
-        return SslProtocol.fromValueStr(confluentSchemaRegistryEnabledProtocolsAsStr());
-    }
-
-    public String confluentSchemaRegistryEnabledProtocolsAsStr() {
-        checkConfluentSchemaRegistryEncryptionEnabled();
-        return get(
-                SchemaRegistryConfigs.CONFLUENT_SSL_ENABLED_PROTOCOLS,
-                ConfType.SSL_ENABLED_PROTOCOLS,
-                false);
-    }
-
-    public SslProtocol confluentSchemaRegistrySslProtocol() {
-        checkConfluentSchemaRegistryEncryptionEnabled();
-        return SslProtocol.fromName(
-                get(SchemaRegistryConfigs.CONFLUENT_SSL_PROTOCOL, ConfType.SSL_PROTOCOL, false));
-    }
-
-    public KeystoreType confluentSchemaRegistryTruststoreType() {
-        checkConfluentSchemaRegistryEncryptionEnabled();
-        return KeystoreType.valueOf(
-                get(
-                        SchemaRegistryConfigs.CONFLUENT_TRUSTSTORE_TYPE,
-                        ConfType.KEYSTORE_TYPE,
-                        false));
-    }
-
-    public String confluentSchemaRegistryTruststorePath() {
-        checkConfluentSchemaRegistryEncryptionEnabled();
-        return getFile(SchemaRegistryConfigs.CONFLUENT_TRUSTSTORE_PATH);
-    }
-
-    public String confluentSchemaRegistryTruststorePassword() {
-        checkSchemaRegistryEnabled();
-        boolean isRequired = confluentSchemaRegistryTruststorePath() != null;
-        return getText(SchemaRegistryConfigs.CONFLUENT_TRUSTSTORE_PASSWORD, isRequired);
-    }
-
-    public List<String> confluentSchemaRegistryCipherSuites() {
-        checkConfluentSchemaRegistryEncryptionEnabled();
-        return getTextList(SchemaRegistryConfigs.CONFLUENT_SSL_CIPHER_SUITES);
-    }
-
-    public String confluentSchemaRegistryCipherSuitesAsStr() {
-        checkConfluentSchemaRegistryEncryptionEnabled();
-        return get(SchemaRegistryConfigs.CONFLUENT_SSL_CIPHER_SUITES, ConfType.TEXT_LIST, false);
-    }
-
-    public String confluentSchemaRegistrySslProvider() {
-        checkConfluentSchemaRegistryEncryptionEnabled();
-        return getText(SchemaRegistryConfigs.CONFLUENT_SSL_PROVIDER);
-    }
-
-    public boolean isConfluentSchemaRegistryHostNameVerificationEnabled() {
-        checkConfluentSchemaRegistryEncryptionEnabled();
-        return getBoolean(SchemaRegistryConfigs.CONFLUENT_HOSTNAME_VERIFICATION_ENABLE);
-    }
-
-    public String schemaRegistryKeyPassword() {
-        checkConfluentSchemaRegistryKeystoreEnabled();
-        return getText(SchemaRegistryConfigs.CONFLUENT_KEY_PASSWORD);
-    }
-
-    public boolean isConfluentSchemaRegistryKeystoreEnabled() {
-        checkConfluentSchemaRegistryEncryptionEnabled();
-        return getBoolean(SchemaRegistryConfigs.CONFLUENT_KEYSTORE_ENABLE);
-    }
-
-    private void checkConfluentSchemaRegistryKeystoreEnabled() {
-        if (!isConfluentSchemaRegistryKeystoreEnabled()) {
-            throw new ConfigException(
-                    "Parameter [%s] is not enabled"
-                            .formatted(SchemaRegistryConfigs.CONFLUENT_KEYSTORE_ENABLE));
-        }
-    }
-
-    public KeystoreType confluentSchemaRegistryKeystoreType() {
-        checkConfluentSchemaRegistryKeystoreEnabled();
-        return KeystoreType.valueOf(
-                get(SchemaRegistryConfigs.CONFLUENT_KEYSTORE_TYPE, ConfType.KEYSTORE_TYPE, false));
-    }
-
-    public String confluentSchemaRegistryKeystorePath() {
-        checkConfluentSchemaRegistryKeystoreEnabled();
-        return getFile(SchemaRegistryConfigs.CONFLUENT_KEYSTORE_PATH);
-    }
-
-    public String confluentSchemaRegistryKeystorePassword() {
-        checkConfluentSchemaRegistryKeystoreEnabled();
-        return getText(SchemaRegistryConfigs.CONFLUENT_KEYSTORE_PASSWORD);
-    }
-
-    public boolean isSchemaRegistryBasicAuthenticationEnabled() {
-        checkConfluentSchemaRegistryEnabled();
-        return getBoolean(SchemaRegistryConfigs.CONFLUENT_ENABLE_BASIC_AUTHENTICATION);
-    }
-
-    private void checkConfluentSchemaRegistryBasicAuthentication() {
-        if (!isSchemaRegistryBasicAuthenticationEnabled()) {
-            throw new ConfigException(
-                    "Parameter [%s] is not enabled"
-                            .formatted(
-                                    SchemaRegistryConfigs.CONFLUENT_ENABLE_BASIC_AUTHENTICATION));
-        }
-    }
-
-    public String confluentSchemaRegistryBasicAuthenticationUserName() {
-        checkConfluentSchemaRegistryBasicAuthentication();
-        return getText(SchemaRegistryConfigs.CONFLUENT_BASIC_AUTHENTICATION_USER_NAME);
-    }
-
-    public String confluentSchemaRegistryBasicAuthenticationPassword() {
-        checkConfluentSchemaRegistryBasicAuthentication();
-        return getText(SchemaRegistryConfigs.CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD);
-    }
-
-    public SchemaRegistryProvider schemaRegistryProvider() {
-        checkSchemaRegistryEnabled();
-        return SchemaRegistryProvider.valueOf(
-                get(
-                        SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER,
-                        ConfType.SCHEMA_REGISTRY_PROVIDER,
-                        false));
-    }
-
-    public String azureTenantId() {
-        checkAzureSchemaRegistryEnabled();
-        return getText(SchemaRegistryConfigs.AZURE_TENANT_ID);
-    }
-
-    public String azureClientId() {
-        checkAzureSchemaRegistryEnabled();
-        return getText(SchemaRegistryConfigs.AZURE_CLIENT_ID);
-    }
-
-    public String azureClientSecret() {
-        checkAzureSchemaRegistryEnabled();
-        return getText(SchemaRegistryConfigs.AZURE_CLIENT_SECRET);
-    }
-
     public ItemTemplateConfigs getItemTemplateConfigs() {
         return itemTemplateConfigs;
     }
@@ -1268,15 +1018,21 @@ public final class ConnectorConfig extends AbstractConfig {
         return get(RECORD_VALUE_EVALUATOR_KVP_KEY_VALUE_SEPARATOR, CHAR, false).charAt(0);
     }
 
-    public String getProtobufKeyMessageType() {
-        return getText(RECORD_KEY_EVALUATOR_PROTOBUF_MESSAGE_TYPE);
+    public String getProtobufMessageType(boolean isKey) {
+        return isKey
+                ? getText(RECORD_KEY_EVALUATOR_PROTOBUF_MESSAGE_TYPE)
+                : getText(RECORD_VALUE_EVALUATOR_PROTOBUF_MESSAGE_TYPE);
     }
 
-    public String getProtobufValueMessageType() {
-        return getText(RECORD_VALUE_EVALUATOR_PROTOBUF_MESSAGE_TYPE);
-    }
-
-    public FieldConfigs getFieldConfigs() {
+    public FieldConfigs fieldConfigs() {
         return fieldConfigs;
+    }
+
+    public EncryptionConfig<ConnectorConfig> encryptionConfig() {
+        return encryptionConfig;
+    }
+
+    public SchemaRegistryConfig<ConnectorConfig> schemaRegistryConfig() {
+        return schemaRegistryConfig;
     }
 }
