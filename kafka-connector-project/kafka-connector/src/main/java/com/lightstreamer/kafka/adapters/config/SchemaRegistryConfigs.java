@@ -17,30 +17,18 @@
 
 package com.lightstreamer.kafka.adapters.config;
 
-import static com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SchemaRegistryProvider.CONFLUENT;
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType.BOOL;
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType.TEXT;
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.DefaultHolder.defaultValue;
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.namespaced;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.lightstreamer.kafka.adapters.commons.NonNullKeyProperties;
 import com.lightstreamer.kafka.adapters.config.nested.KeystoreConfigs;
 import com.lightstreamer.kafka.adapters.config.nested.TlsConfigs;
-import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.EvaluatorType;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SchemaRegistryProvider;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType;
 
-import io.confluent.kafka.schemaregistry.client.SchemaRegistryClientConfig;
-import io.confluent.kafka.serializers.AbstractKafkaSchemaSerDeConfig;
-import io.confluent.kafka.serializers.json.KafkaJsonSchemaDeserializerConfig;
-
-import org.apache.kafka.common.config.SecurityConfig;
-import org.apache.kafka.common.config.SslConfigs;
-
 import java.util.Map;
-import java.util.Properties;
 
 public class SchemaRegistryConfigs {
 
@@ -112,12 +100,12 @@ public class SchemaRegistryConfigs {
                         defaultValue(DEFAULT_SCHEMA_REGISTRY_PROVIDER.toString()))
                 .withEnabledChildConfigs(
                         new ConfigsSpec("confluent")
-                                .add(
-                                        CONFLUENT_URL,
-                                        true,
-                                        false,
-                                        ConfType.URL,
-                                        defaultValue(sourceParams -> sourceParams.get(URL)))
+                                // .add(
+                                //         CONFLUENT_URL,
+                                //         true,
+                                //         false,
+                                //         ConfType.URL,
+                                //         defaultValue(sourceParams -> sourceParams.get(URL)))
                                 .add(
                                         CONFLUENT_ENABLE_BASIC_AUTHENTICATION,
                                         false,
@@ -137,12 +125,13 @@ public class SchemaRegistryConfigs {
                                                         false,
                                                         TEXT),
                                         CONFLUENT_ENABLE_BASIC_AUTHENTICATION)
-                                .withEnabledChildConfigs(
-                                        TlsConfigs.spec(CONFLUENT_ENCRYPTION_NAME_SPACE),
-                                        (map, key) -> {
-                                            return map.get(key).startsWith("https://");
-                                        },
-                                        CONFLUENT_URL),
+                                // .withEnabledChildConfigs(
+                                //         TlsConfigs.spec(CONFLUENT_ENCRYPTION_NAME_SPACE),
+                                //         (map, key) -> {
+                                //             return map.get(key).startsWith("https://");
+                                //         },
+                                //         CONFLUENT_URL),
+                                .withChildConfigs(TlsConfigs.spec(CONFLUENT_ENCRYPTION_NAME_SPACE)),
                         (map, key) ->
                                 SchemaRegistryProvider.CONFLUENT.equals(
                                         schemaRegistryProvider(map, key)),
@@ -158,99 +147,8 @@ public class SchemaRegistryConfigs {
                         SCHEMA_REGISTRY_PROVIDER);
     }
 
-    static Properties addSchemaRegistry(ConnectorConfig cfg) {
-        NonNullKeyProperties props = new NonNullKeyProperties();
-        if (cfg.getKeyEvaluator().equals(EvaluatorType.JSON)) {
-            props.setProperty(
-                    KafkaJsonSchemaDeserializerConfig.JSON_KEY_TYPE, JsonNode.class.getName());
-        }
-        if (cfg.getValueEvaluator().equals(EvaluatorType.JSON)) {
-            props.setProperty(
-                    KafkaJsonSchemaDeserializerConfig.JSON_VALUE_TYPE, JsonNode.class.getName());
-        }
-
-        if (!cfg.isSchemaRegistryEnabled()) {
-            return props.unmodifiable();
-        }
-
-        props.setProperty(
-                AbstractKafkaSchemaSerDeConfig.SCHEMA_REGISTRY_URL_CONFIG, cfg.schemaRegistryUrl());
-        SchemaRegistryProvider provider = cfg.schemaRegistryProvider();
-        props.setProperty(SCHEMA_REGISTRY_PROVIDER, provider.toString());
-
-        if (provider == CONFLUENT) {
-            if (cfg.isConfluentSchemaRegistryEncryptionEnabled()) {
-                props.setProperty(
-                        ns(SslConfigs.SSL_PROTOCOL_CONFIG),
-                        cfg.confluentSchemaRegistrySslProtocol().toString());
-                props.setProperty(
-                        ns(SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG),
-                        cfg.confluentSchemaRegistryEnabledProtocolsAsStr());
-                props.setProperty(
-                        ns(SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG),
-                        cfg.confluentSchemaRegistryTruststoreType().toString());
-                props.setProperty(
-                        ns(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG),
-                        cfg.confluentSchemaRegistryTruststorePath());
-                props.setProperty(
-                        ns(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG),
-                        cfg.confluentSchemaRegistryTruststorePassword());
-                // Unlike the Kafka clients, the Confluent Schema Registry client does not verify
-                // the
-                // hostname when the property is missing: it must be explicitly set to enable it.
-                props.setProperty(
-                        ns(SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG),
-                        cfg.isConfluentSchemaRegistryHostNameVerificationEnabled()
-                                ? SslConfigs.DEFAULT_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM
-                                : "");
-                props.setProperty(
-                        ns(SslConfigs.SSL_CIPHER_SUITES_CONFIG),
-                        cfg.confluentSchemaRegistryCipherSuitesAsStr());
-                props.setProperty(
-                        ns(SslConfigs.SSL_PROVIDER_CONFIG),
-                        cfg.confluentSchemaRegistrySslProvider());
-                props.setProperty(
-                        ns(SslConfigs.SSL_ENGINE_FACTORY_CLASS_CONFIG),
-                        cfg.getText(CONFLUENT_SSL_ENGINE_FACTORY_CLASS));
-                props.setProperty(
-                        ns(SslConfigs.SSL_SECURE_RANDOM_IMPLEMENTATION_CONFIG),
-                        cfg.getText(CONFLUENT_SSL_SECURE_RANDOM_IMPLEMENTATION));
-                props.setProperty(
-                        ns(SslConfigs.SSL_TRUSTMANAGER_ALGORITHM_CONFIG),
-                        cfg.getText(CONFLUENT_SSL_TRUSTMANAGER_ALGORITHM));
-                props.setProperty(
-                        ns(SecurityConfig.SECURITY_PROVIDERS_CONFIG),
-                        cfg.getText(CONFLUENT_SECURITY_PROVIDERS));
-
-                if (cfg.isConfluentSchemaRegistryKeystoreEnabled()) {
-                    props.setProperty(
-                            ns(SslConfigs.SSL_KEYSTORE_TYPE_CONFIG),
-                            cfg.confluentSchemaRegistryKeystoreType().toString());
-                    props.setProperty(
-                            ns(SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG),
-                            cfg.confluentSchemaRegistryKeystorePassword());
-                    props.setProperty(
-                            ns(SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG),
-                            cfg.confluentSchemaRegistryKeystorePath());
-                    props.setProperty(
-                            ns(SslConfigs.SSL_KEY_PASSWORD_CONFIG),
-                            cfg.schemaRegistryKeyPassword());
-                }
-            }
-
-            if (cfg.isSchemaRegistryBasicAuthenticationEnabled()) {
-                props.setProperty(
-                        SchemaRegistryClientConfig.BASIC_AUTH_CREDENTIALS_SOURCE, "USER_INFO");
-                props.setProperty(
-                        SchemaRegistryClientConfig.USER_INFO_CONFIG,
-                        "%s:%s"
-                                .formatted(
-                                        cfg.confluentSchemaRegistryBasicAuthenticationUserName(),
-                                        cfg.confluentSchemaRegistryBasicAuthenticationPassword()));
-            }
-        }
-
-        return props.unmodifiable();
+    static ConfigsSpec spec(String namespace) {
+        return spec().withNamespace(namespace);
     }
 
     static SchemaRegistryProvider schemaRegistryProvider(Map<String, String> configs, String key) {
