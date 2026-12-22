@@ -94,7 +94,7 @@ public class ConnectorConfigurator {
     private static <K, V> ConnectionSpec<K, V> doConnectionSpec(
             ConnectorConfig config, KeyValueSelectorSuppliers<K, V> sSuppliers)
             throws ExtractionException, ConfigException {
-        FieldConfigs fieldConfigs = config.getFieldConfigs();
+        FieldConfigs fieldConfigs = config.fieldConfigs();
 
         TopicConfigurations topicsConfig =
                 TopicConfigurations.of(
