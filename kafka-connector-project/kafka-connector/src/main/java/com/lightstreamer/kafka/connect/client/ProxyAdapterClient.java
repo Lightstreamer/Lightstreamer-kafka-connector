@@ -184,7 +184,7 @@ public final class ProxyAdapterClient implements ProxyCommunicator, ExceptionHan
 
     @Override
     public boolean handleException(RemotingException exception) {
-        logger.error("Handling RemotingException");
+        logger.error("Handling RemotingException", exception);
         return onException(exception);
     }
 
