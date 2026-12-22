@@ -27,6 +27,7 @@ import com.azure.data.schemaregistry.SchemaRegistryClientBuilder;
 import com.azure.data.schemaregistry.apacheavro.SchemaRegistryApacheAvroSerializer;
 import com.azure.data.schemaregistry.apacheavro.SchemaRegistryApacheAvroSerializerBuilder;
 import com.lightstreamer.kafka.adapters.config.ConnectorConfig;
+import com.lightstreamer.kafka.adapters.config.SchemaRegistryConfig;
 import com.lightstreamer.kafka.adapters.mapping.selectors.AbstractAzureSchemaRegistryDeserializer;
 import com.lightstreamer.kafka.adapters.mapping.selectors.AbstractLocalSchemaDeserializer;
 
@@ -77,7 +78,9 @@ public class GenericRecordDeserializers {
     static class GenericRecordLocalSchemaDeserializer
             extends AbstractLocalSchemaDeserializer<GenericRecord> {
 
-        private Schema schema;
+        // Built once at configuration time: GenericDatumReader is safe to share across
+        // concurrent read() calls once its schema is set.
+        private DatumReader<GenericRecord> datumReader;
 
         GenericRecordLocalSchemaDeserializer(ConnectorConfig config) {
             super(config);
@@ -86,7 +89,8 @@ public class GenericRecordDeserializers {
         @Override
         public void configure(Map<String, ?> configs, boolean isKey) {
             try {
-                schema = new Schema.Parser().parse(getSchemaFile(isKey));
+                Schema schema = new Schema.Parser().parse(getSchemaFile(isKey));
+                datumReader = new GenericDatumReader<>(schema);
             } catch (IOException e) {
                 throw new RuntimeException(e);
             }
@@ -97,7 +101,6 @@ public class GenericRecordDeserializers {
             if (data == null || data.length == 0) {
                 return null;
             }
-            DatumReader<GenericRecord> datumReader = new GenericDatumReader<GenericRecord>(schema);
             // ByteBuffer b = ByteBuffer.wrap(data);
             // b.position(5);
             // byte[] newBytes = new byte[data.length - 5];
@@ -116,7 +119,7 @@ public class GenericRecordDeserializers {
 
         private SchemaRegistryApacheAvroSerializer serializer;
 
-        GenericRecordAzureSchemaRegistryDeserializer(ConnectorConfig config) {
+        GenericRecordAzureSchemaRegistryDeserializer(SchemaRegistryConfig<ConnectorConfig> config) {
             super(config);
         }
 
@@ -175,14 +178,14 @@ public class GenericRecordDeserializers {
 
     private static Deserializer<GenericRecord> newDeserializer(
             ConnectorConfig config, boolean isKey) {
-        if ((isKey && config.hasKeySchemaFile()) || (!isKey && config.hasValueSchemaFile())) {
+        if (config.hasSchemaPath(isKey)) {
             return new GenericRecordLocalSchemaDeserializer(config);
         }
 
-        if ((isKey && config.isSchemaRegistryEnabledForKey())
-                || (!isKey && config.isSchemaRegistryEnabledForValue())) {
-            if (AZURE.equals(config.schemaRegistryProvider())) {
-                return new GenericRecordAzureSchemaRegistryDeserializer(config);
+        if (config.isSchemaRegistryEnabled(isKey)) {
+            if (AZURE.equals(config.schemaRegistryConfig().schemaRegistryProvider())) {
+                return new GenericRecordAzureSchemaRegistryDeserializer(
+                        config.schemaRegistryConfig());
             }
         }
 
