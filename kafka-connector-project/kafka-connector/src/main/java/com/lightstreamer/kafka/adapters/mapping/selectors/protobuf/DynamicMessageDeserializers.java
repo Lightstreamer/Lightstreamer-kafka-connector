@@ -52,10 +52,7 @@ public class DynamicMessageDeserializers {
         @Override
         public void configure(Map<String, ?> configs, boolean isKey) {
             try {
-                String messageTypeName =
-                        isKey
-                                ? config.getProtobufKeyMessageType()
-                                : config.getProtobufValueMessageType();
+                String messageTypeName = config.getProtobufMessageType(isKey);
                 File schemaFile = getSchemaFile(isKey);
                 DynamicSchema dynamicSchema =
                         DynamicSchema.parseFrom(Files.newInputStream(schemaFile.toPath()));
@@ -97,10 +94,7 @@ public class DynamicMessageDeserializers {
 
     private static Deserializer<DynamicMessage> newDeserializer(
             ConnectorConfig config, boolean isKey) {
-        if ((isKey && config.hasKeySchemaFile() && config.getProtobufKeyMessageType() != null)
-                || (!isKey
-                        && config.hasValueSchemaFile()
-                        && config.getProtobufValueMessageType() != null)) {
+        if (config.hasSchemaPath(isKey)) {
             return new DynamicMessageLocalDeserializer(config);
         }
         return new KafkaProtobufDeserializer<>();
