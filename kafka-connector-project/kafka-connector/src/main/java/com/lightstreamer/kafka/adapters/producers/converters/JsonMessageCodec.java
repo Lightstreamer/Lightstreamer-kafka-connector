@@ -17,13 +17,23 @@
 
 package com.lightstreamer.kafka.adapters.producers.converters;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.lightstreamer.kafka.adapters.config.PublisherConfig;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.EvaluatorType;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.PayloadConverterType;
 import com.lightstreamer.kafka.adapters.pub.messages.converters.PayloadConverter;
+import com.lightstreamer.kafka.common.config.ConfigException;
 
+import io.confluent.kafka.serializers.KafkaAvroSerializer;
+import io.confluent.kafka.serializers.KafkaJsonSerializer;
+import io.confluent.kafka.serializers.json.KafkaJsonSchemaSerializer;
+
+import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.common.serialization.Serializer;
 
 import java.util.EnumMap;
+import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * Resolves a pair of {@link EvaluatorType}s into the matching JSON conversion and Kafka
@@ -61,27 +71,69 @@ public final class JsonMessageCodec {
         CONVERTERS.put(
                 PayloadConverterType.SHORT, new JsonPayloadConverters.ShortPayloadConverter());
         CONVERTERS.put(PayloadConverterType.UUID, new JsonPayloadConverters.UUIDPayloadConverter());
-        CONVERTERS.put(PayloadConverterType.JSON, new JsonPayloadConverters.JsonPayloadConverter());
     }
 
-    /**
-     * Creates a new {@code JsonMessageCodec} for the specified converter type.
-     *
-     * @param converterType the converter type of the record key
-     * @return a new {@code JsonMessageCodec}
-     * @throws IllegalArgumentException if either evaluator type is {@code null} or not supported
-     *     for publishing
-     */
-    public static PayloadConverter lookup(PayloadConverterType payloadConverter) {
-        if (payloadConverter == null) {
-            throw new IllegalArgumentException("Payload converter type cannot be null");
+    public static PayloadConverter lookup(
+            PublisherConfig config,
+            Supplier<PayloadConverter> providedConverterSupplier,
+            boolean isKey) {
+        PayloadConverterType payloadConverterType =
+                isKey
+                        ? config.getMessageKeyPayloadConverter()
+                        : config.getMessageValuePayloadConverter();
+
+        PayloadConverter payloadConverter =
+                switch (payloadConverterType) {
+                    case PROVIDED -> Objects.requireNonNull(providedConverterSupplier.get());
+                    case STRING, INTEGER, BOOLEAN, DOUBLE, FLOAT, LONG, SHORT, UUID ->
+                            primitiveConverter(payloadConverterType);
+                    case JSON -> jsonConverter(config, isKey);
+                    case AVRO -> avroConverter(config, isKey);
+                    default ->
+                            throw new IllegalArgumentException(
+                                    "Unsupported payload converter type for publishing: "
+                                            + payloadConverterType);
+                };
+        payloadConverter.configure(config.producerConfigs(), isKey);
+        return payloadConverter;
+    }
+
+    private static PayloadConverter primitiveConverter(PayloadConverterType payloadConverterType) {
+        return CONVERTERS.get(payloadConverterType);
+    }
+
+    private static PayloadConverter jsonConverter(PublisherConfig config, boolean isKey) {
+        if ((isKey && config.hasKeySchemaFile()) || (!isKey && config.hasValueSchemaFile())) {
+            return new JsonPayloadConverters.LocalSchemaJsonPayloadConverter(config);
         }
-        PayloadConverter converter = CONVERTERS.get(payloadConverter);
-        if (converter == null) {
-            throw new IllegalArgumentException(
-                    "Unsupported payload converter type for publishing: " + payloadConverter);
+        if ((isKey && config.isSchemaRegistryEnabled(true))
+                || (!isKey && config.isSchemaRegistryEnabled(false))) {
+            return new JsonPayloadConverters.JsonPayloadConverter(
+                    new KafkaJsonSchemaSerializer<JsonNode>());
         }
-        return converter;
+        return new JsonPayloadConverters.JsonPayloadConverter(new KafkaJsonSerializer<>());
+    }
+
+    private static PayloadConverter avroConverter(PublisherConfig config, boolean isKey) {
+        if ((isKey && config.hasKeySchemaFile()) || (!isKey && config.hasValueSchemaFile())) {
+            boolean registryEnabled = config.isSchemaRegistryEnabled(isKey);
+            // With the Schema Registry, records are written in the Confluent wire format;
+            // otherwise as raw Avro binary, matching the consumer-side local-schema deserializer.
+            Serializer<? super GenericRecord> serializer =
+                    registryEnabled
+                            ? new KafkaAvroSerializer()
+                            : new JsonPayloadConverters.BinaryAvroSerializer();
+            return new JsonPayloadConverters.AvroPayloadConverter(config, serializer);
+        }
+        // The producer owns the writer schema, so a local schema file is always required. The
+        // Schema Registry, when enabled, only governs how that schema is registered and encoded.
+        throw new ConfigException(
+                "Missing required parameter [%s]: a local schema file is mandatory for the AVRO payload converter"
+                        .formatted(
+                                isKey
+                                        ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER_SCHEMA_PATH
+                                        : PublisherConfig
+                                                .MESSAGE_VALUE_PAYLOAD_CONVERTER_SCHEMA_PATH));
     }
 
     private JsonMessageCodec() {
