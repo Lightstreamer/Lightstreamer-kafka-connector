@@ -72,6 +72,7 @@ import static com.lightstreamer.kafka.adapters.config.ConnectorConfig.RECORD_VAL
 import static com.lightstreamer.kafka.adapters.config.ConnectorConfig.TOPIC_MAPPING;
 import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_BASIC_AUTHENTICATION_USER_NAME;
 import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_ENABLE_BASIC_AUTHENTICATION;
 import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_HOSTNAME_VERIFICATION_ENABLE;
 import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_KEYSTORE_ENABLE;
 import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_KEYSTORE_PASSWORD;
@@ -89,13 +90,9 @@ import static com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.Evaluato
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.RecordConsumeFrom.EARLIEST;
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.RecordErrorHandlingStrategy.FORCE_UNSUBSCRIPTION;
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.RecordErrorHandlingStrategy.IGNORE_AND_CONTINUE;
-import static com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SslProtocol.TLSv12;
-import static com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SslProtocol.TLSv13;
+import static com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SchemaRegistryProvider.CONFLUENT;
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType.SNAPSHOT_ENABLED_MODE;
 import static com.lightstreamer.kafka.common.mapping.selectors.Expressions.WrappedNoWildcardCheck;
-
-import static io.confluent.kafka.schemaregistry.client.SchemaRegistryClientConfig.BASIC_AUTH_CREDENTIALS_SOURCE;
-import static io.confluent.kafka.schemaregistry.client.SchemaRegistryClientConfig.USER_INFO_CONFIG;
 
 import static org.apache.kafka.clients.consumer.ConsumerConfig.GROUP_ID_CONFIG;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -156,12 +153,16 @@ class ConnectorConfigTest {
 
     private Path trustStoreFile;
     private Path keyStoreFile;
+    private Path jsonKeySchemaFile;
+    private Path jsonValueSchemaFile;
 
     private Path keyTabFile;
 
     @BeforeEach
     void before() throws IOException {
         adapterDir = Files.createTempDirectory("myadapter_dir");
+        jsonKeySchemaFile = Files.createTempFile(adapterDir, "json-key-schema-", ".json");
+        jsonValueSchemaFile = Files.createTempFile(adapterDir, "json-value-schema-", ".json");
         avroKeySchemaFile = Files.createTempFile(adapterDir, "key-schema-", ".avsc");
         avroValueSchemaFile = Files.createTempFile(adapterDir, "value-schema-", ".avsc");
         protoKeySchemaFile = Files.createTempFile(adapterDir, "proto-key-schema-", ".desc");
@@ -173,6 +174,8 @@ class ConnectorConfigTest {
 
     @AfterEach
     void after() throws IOException {
+        Files.delete(jsonKeySchemaFile);
+        Files.delete(jsonValueSchemaFile);
         Files.delete(avroKeySchemaFile);
         Files.delete(avroValueSchemaFile);
         Files.delete(protoKeySchemaFile);
@@ -614,10 +617,7 @@ class ConnectorConfigTest {
         Map<String, String> standardParams = new HashMap<>();
         standardParams.put(BOOTSTRAP_SERVERS, "server:8080,server:8081");
         standardParams.put(RECORD_VALUE_EVALUATOR_TYPE, "STRING");
-        // standardParams.put(RECORD_VALUE_EVALUATOR_SCHEMA_PATH,
-        // valueScheFile.getFileName().toString());
         standardParams.put(RECORD_KEY_EVALUATOR_TYPE, "JSON");
-        // standardParams.put(ConnectorConfig.RECORD_KEY_EVALUATOR_SCHEMA_PATH,keySchemaFile.getFileName().toString());
         standardParams.put(ADAPTERS_CONF_ID, "KAFKA");
         standardParams.put(DATA_ADAPTER_NAME, "CONNECTOR");
         // standardParams.put(ConnectorConfig.CONSUMER_CLIENT_ID, "a.client.id"); // Unmodifiable
@@ -898,8 +898,6 @@ class ConnectorConfigTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "AVRO",
-                "PROTOBUF",
                 "STRING",
                 "KVP",
                 "JSON",
@@ -914,26 +912,36 @@ class ConnectorConfigTest {
                 "BYTE_ARRAY",
                 "BYTE_BUFFER"
             })
-    void shouldGetRecordEvaluatorTypes(String type) {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.put(RECORD_KEY_EVALUATOR_TYPE, type);
-        updatedConfig.put(RECORD_VALUE_EVALUATOR_TYPE, type);
-        if (List.of("AVRO", "PROTOBUF").contains(type)) {
-            updatedConfig.put(RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
-            updatedConfig.put(RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
-            updatedConfig.put(SchemaRegistryConfigs.URL, "http://localhost:8081");
-            updatedConfig.put(
-                    SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER,
-                    SchemaRegistryConfigs.DEFAULT_SCHEMA_REGISTRY_PROVIDER.toString());
+    void shouldGetEvaluatorType(String type) {
+        for (boolean isKey : new boolean[] {true, false}) {
+            ConnectorConfig config =
+                    ConnectorConfigProvider.minimalWith(
+                            adapterDir.toString(),
+                            Map.of(
+                                    isKey ? RECORD_KEY_EVALUATOR_TYPE : RECORD_VALUE_EVALUATOR_TYPE,
+                                    type));
+            if (isKey) {
+                assertThat(config.getKeyEvaluator()).isEqualTo(EvaluatorType.valueOf(type));
+                assertThat(config.getEvaluator(true)).isEqualTo(EvaluatorType.valueOf(type));
+                // The value evaluator should remain the default (STRING) when the key evaluator is
+                // overridden
+                assertThat(config.getValueEvaluator()).isEqualTo(STRING);
+                assertThat(config.getEvaluator(false)).isEqualTo(STRING);
+            } else {
+                assertThat(config.getValueEvaluator()).isEqualTo(EvaluatorType.valueOf(type));
+                assertThat(config.getEvaluator(false)).isEqualTo(EvaluatorType.valueOf(type));
+                // The key evaluator should remain the default (STRING) when the value evaluator is
+                // overridden
+                assertThat(config.getKeyEvaluator()).isEqualTo(STRING);
+                assertThat(config.getEvaluator(true)).isEqualTo(STRING);
+            }
         }
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-
-        assertThat(config.getValueEvaluator()).isEqualTo(EvaluatorType.valueOf(type));
-        assertThat(config.getKeyEvaluator()).isEqualTo(EvaluatorType.valueOf(type));
     }
 
-    @Test
-    void shouldFailDueToInvalidEvaluatorType() {
+    @ParameterizedTest
+    @ValueSource(strings = {"INVALID"})
+    @NullAndEmptySource
+    void shouldFailDueToInvalidEvaluatorType(String invalidType) {
         Map<String, String> keys =
                 Map.of(
                         RECORD_KEY_EVALUATOR_TYPE,
@@ -941,8 +949,8 @@ class ConnectorConfigTest {
                         RECORD_VALUE_EVALUATOR_TYPE,
                         "[record.value.evaluator.type]");
         for (Map.Entry<String, String> entry : keys.entrySet()) {
-            Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-            updatedConfig.put(entry.getKey(), "invalidType");
+            Map<String, String> updatedConfig = ConnectorConfigProvider.minimalConfig();
+            updatedConfig.put(entry.getKey(), invalidType);
             ConfigException ce =
                     assertThrows(
                             ConfigException.class,
@@ -953,174 +961,155 @@ class ConnectorConfigTest {
         }
     }
 
-    @Test
-    void shouldFailDueToInvalidSchemaPath() {
-        Map<String, String> keys =
-                Map.of(
-                        RECORD_KEY_EVALUATOR_SCHEMA_PATH,
-                        "[key.evaluator.schema.path]",
-                        RECORD_VALUE_EVALUATOR_SCHEMA_PATH,
-                        "[value.evaluator.schema.path]");
-        for (Map.Entry<String, String> entry : keys.entrySet()) {
-            Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-            updatedConfig.put(entry.getKey(), "invalidSchemaPath");
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "STRING",
+                "KVP",
+                "INTEGER",
+                "SHORT",
+                "FLOAT",
+                "LONG",
+                "UUID",
+                "DOUBLE",
+                "BOOLEAN",
+                "BYTES",
+                "BYTE_ARRAY",
+                "BYTE_BUFFER"
+            })
+    void shouldFailIfProvidingSchemaSettingsForNonSchemaBasedEvaluator(String type) {
+        for (boolean isKey : new boolean[] {true, false}) {
+            String typeConfigKey = isKey ? RECORD_KEY_EVALUATOR_TYPE : RECORD_VALUE_EVALUATOR_TYPE;
+            String schemaPathConfigKey =
+                    isKey ? RECORD_KEY_EVALUATOR_SCHEMA_PATH : RECORD_VALUE_EVALUATOR_SCHEMA_PATH;
+            String schemaFile =
+                    isKey
+                            ? protoKeySchemaFile.getFileName().toString()
+                            : protoValueSchemaFile.getFileName().toString();
+            String schemaRegistryEnableConfigKey =
+                    isKey
+                            ? RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE
+                            : RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE;
+            String keyOrValue = isKey ? "key" : "value";
+            String expectedErrorMessage =
+                    "Schema settings are not applicable to evaluator type [%s] of the record %s: parameters [%s] and [%s] are supported only for AVRO, JSON and PROTOBUF"
+                            .formatted(
+                                    type,
+                                    keyOrValue,
+                                    schemaPathConfigKey,
+                                    schemaRegistryEnableConfigKey);
+
+            Map<String, String> schemaPathOnly = ConnectorConfigProvider.minimalConfig();
+            schemaPathOnly.put(typeConfigKey, type);
+            schemaPathOnly.put(schemaPathConfigKey, schemaFile);
             ConfigException ce =
                     assertThrows(
                             ConfigException.class,
-                            () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-            assertThat(ce)
-                    .hasMessageThat()
-                    .isEqualTo(
-                            "Not found file [%s/invalidSchemaPath] specified in [%s]"
-                                    .formatted(adapterDir, entry.getKey()));
+                            () -> ConnectorConfig.newConfig(adapterDir.toFile(), schemaPathOnly));
+            assertThat(ce).hasMessageThat().isEqualTo(expectedErrorMessage);
+
+            Map<String, String> schemaRegistryOnly = ConnectorConfigProvider.minimalConfig();
+            schemaRegistryOnly.put(typeConfigKey, type);
+            schemaRegistryOnly.put(schemaRegistryEnableConfigKey, "true");
+            schemaRegistryOnly.put(SchemaRegistryConfigs.URL, "http://localhost:8081");
+            ce =
+                    assertThrows(
+                            ConfigException.class,
+                            () ->
+                                    ConnectorConfig.newConfig(
+                                            adapterDir.toFile(), schemaRegistryOnly));
+            assertThat(ce).hasMessageThat().isEqualTo(expectedErrorMessage);
+
+            Map<String, String> schemaPathAndRegistry = ConnectorConfigProvider.minimalConfig();
+            schemaPathAndRegistry.put(typeConfigKey, type);
+            schemaPathAndRegistry.put(schemaPathConfigKey, schemaFile);
+            schemaPathAndRegistry.put(schemaRegistryEnableConfigKey, "true");
+            schemaPathAndRegistry.put(SchemaRegistryConfigs.URL, "http://localhost:8081");
+            ce =
+                    assertThrows(
+                            ConfigException.class,
+                            () ->
+                                    ConnectorConfig.newConfig(
+                                            adapterDir.toFile(), schemaPathAndRegistry));
+            assertThat(ce).hasMessageThat().isEqualTo(expectedErrorMessage);
+
+            Map<String, String> schemaNone = ConnectorConfigProvider.minimalConfig();
+            schemaNone.put(typeConfigKey, type);
+            ConnectorConfig.newConfig(adapterDir.toFile(), schemaNone);
         }
     }
 
-    @Test
-    void shouldSpecifyRequiredParamsForAvro() {
-        ConfigException ce =
-                assertThrows(
-                        ConfigException.class,
-                        () ->
-                                ConnectorConfigProvider.minimalWith(
-                                        adapterDir.toString(),
-                                        Map.of(RECORD_KEY_EVALUATOR_TYPE, "AVRO")));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Specify a valid file path for [record.key.evaluator.schema.path] or set [record.key.evaluator.schema.registry.enable] to true");
-
-        assertDoesNotThrow(
-                () ->
-                        ConnectorConfigProvider.minimalWith(
-                                adapterDir.toString(),
-                                Map.of(
-                                        RECORD_KEY_EVALUATOR_TYPE,
-                                        "AVRO",
-                                        RECORD_KEY_EVALUATOR_SCHEMA_PATH,
-                                        avroKeySchemaFile.getFileName().toString())));
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () ->
-                                ConnectorConfigProvider.minimalWith(
-                                        adapterDir.toString(),
-                                        Map.of(
-                                                RECORD_KEY_EVALUATOR_TYPE,
-                                                "AVRO",
-                                                RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                                "true")));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Missing required parameter [schema.registry.url]");
-
-        assertDoesNotThrow(
-                () ->
-                        ConnectorConfigProvider.minimalWith(
-                                adapterDir.toString(),
-                                Map.of(
-                                        RECORD_KEY_EVALUATOR_TYPE,
-                                        "AVRO",
-                                        RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                        "true",
-                                        SchemaRegistryConfigs.URL,
-                                        "http://localhost:8081",
-                                        SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER,
-                                        SchemaRegistryConfigs.DEFAULT_SCHEMA_REGISTRY_PROVIDER
-                                                .toString())));
-
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () ->
-                                ConnectorConfigProvider.minimalWith(
-                                        adapterDir.toString(),
-                                        Map.of(RECORD_VALUE_EVALUATOR_TYPE, "AVRO")));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Specify a valid file path for [record.value.evaluator.schema.path] or set [record.value.evaluator.schema.registry.enable] to true");
-
-        assertDoesNotThrow(
-                () ->
-                        ConnectorConfigProvider.minimalWith(
-                                adapterDir.toString(),
-                                Map.of(
-                                        RECORD_VALUE_EVALUATOR_TYPE,
-                                        "AVRO",
-                                        RECORD_VALUE_EVALUATOR_SCHEMA_PATH,
-                                        avroValueSchemaFile.getFileName().toString())));
-
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () ->
-                                ConnectorConfigProvider.minimalWith(
-                                        adapterDir.toString(),
-                                        Map.of(
-                                                RECORD_VALUE_EVALUATOR_TYPE,
-                                                "AVRO",
-                                                RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                                "true")));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Missing required parameter [schema.registry.url]");
-
-        assertDoesNotThrow(
-                () ->
-                        ConnectorConfigProvider.minimalWith(
-                                adapterDir.toString(),
-                                Map.of(
-                                        RECORD_VALUE_EVALUATOR_TYPE,
-                                        "AVRO",
-                                        RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                        "true",
-                                        SchemaRegistryConfigs.URL,
-                                        "http://localhost:8081")));
-    }
-
-    @Test
-    void shouldSpecifyRequiredParamsForProtobuf() {
-        ConfigException ce =
-                assertThrows(
-                        ConfigException.class,
-                        () ->
-                                ConnectorConfigProvider.minimalWith(
-                                        adapterDir.toString(),
-                                        Map.of(RECORD_KEY_EVALUATOR_TYPE, "PROTOBUF")));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Specify a valid file path for [record.key.evaluator.schema.path] or set [record.key.evaluator.schema.registry.enable] to true");
-
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () ->
-                                ConnectorConfigProvider.minimalWith(
-                                        adapterDir.toString(),
-                                        Map.of(
-                                                RECORD_KEY_EVALUATOR_TYPE,
-                                                "PROTOBUF",
-                                                RECORD_KEY_EVALUATOR_SCHEMA_PATH,
-                                                protoKeySchemaFile.getFileName().toString())));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Missing required parameter [record.key.evaluator.protobuf.message.type]");
-
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldManageSettingsForJson(boolean isKey) {
+        String tpeConfigKey = isKey ? RECORD_KEY_EVALUATOR_TYPE : RECORD_VALUE_EVALUATOR_TYPE;
+        String schemaPathConfigKey =
+                isKey ? RECORD_KEY_EVALUATOR_SCHEMA_PATH : RECORD_VALUE_EVALUATOR_SCHEMA_PATH;
+        Path schemaPath = isKey ? jsonKeySchemaFile : jsonValueSchemaFile;
+        String schemaRegistryEnableConfigKey =
+                isKey
+                        ? RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE
+                        : RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE;
         ConnectorConfig config =
+                ConnectorConfigProvider.minimalWith(
+                        adapterDir.toString(), Map.of(tpeConfigKey, "JSON"));
+        if (isKey) {
+            assertThat(config.getKeyEvaluator()).isEqualTo(EvaluatorType.JSON);
+            assertThat(config.getEvaluator(isKey)).isEqualTo(EvaluatorType.JSON);
+            assertThat(config.getValueEvaluator()).isEqualTo(EvaluatorType.STRING);
+            assertThat(config.getEvaluator(!isKey)).isEqualTo(EvaluatorType.STRING);
+        } else {
+            assertThat(config.getValueEvaluator()).isEqualTo(EvaluatorType.JSON);
+            assertThat(config.getEvaluator(!isKey)).isEqualTo(EvaluatorType.STRING);
+            assertThat(config.getKeyEvaluator()).isEqualTo(EvaluatorType.STRING);
+            assertThat(config.getEvaluator(!isKey)).isEqualTo(EvaluatorType.STRING);
+        }
+
+        // Test that schema path must point to an existing file
+        ConfigException ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(),
+                                        Map.of(tpeConfigKey, "JSON", schemaPathConfigKey, "")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter [%s]".formatted(schemaPathConfigKey));
+
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(),
+                                        Map.of(
+                                                tpeConfigKey,
+                                                "JSON",
+                                                schemaPathConfigKey,
+                                                "invalidFile")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Not found file [%s/invalidFile] specified in [%s]"
+                                .formatted(adapterDir.toString(), schemaPathConfigKey));
+
+        // Test that valid configuration with schema path does not throw an exception
+        config =
                 ConnectorConfigProvider.minimalWith(
                         adapterDir.toString(),
                         Map.of(
-                                RECORD_KEY_EVALUATOR_TYPE,
-                                "PROTOBUF",
-                                RECORD_KEY_EVALUATOR_SCHEMA_PATH,
-                                protoKeySchemaFile.getFileName().toString(),
-                                RECORD_KEY_EVALUATOR_PROTOBUF_MESSAGE_TYPE,
-                                "keyMessage"));
-        assertThat(config.getProtobufKeyMessageType()).isEqualTo("keyMessage");
+                                tpeConfigKey,
+                                "JSON",
+                                schemaPathConfigKey,
+                                schemaPath.getFileName().toString()));
+        assertThat(config.getFile(schemaPathConfigKey))
+                .isEqualTo(schemaPath.toAbsolutePath().toString());
+        assertThat(config.hasSchemaPath(isKey)).isTrue();
+        assertThat(config.hasSchemaPath(!isKey)).isFalse();
 
+        // Test that schema registry URL is required if schema registry is enabled
         ce =
                 assertThrows(
                         ConfigException.class,
@@ -1128,92 +1117,69 @@ class ConnectorConfigTest {
                                 ConnectorConfigProvider.minimalWith(
                                         adapterDir.toString(),
                                         Map.of(
-                                                RECORD_KEY_EVALUATOR_TYPE,
-                                                "PROTOBUF",
-                                                RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
+                                                tpeConfigKey,
+                                                "JSON",
+                                                schemaRegistryEnableConfigKey,
                                                 "true")));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo("Missing required parameter [schema.registry.url]");
 
-        assertDoesNotThrow(
-                () ->
-                        ConnectorConfigProvider.minimalWith(
-                                adapterDir.toString(),
-                                Map.of(
-                                        RECORD_KEY_EVALUATOR_TYPE,
-                                        "PROTOBUF",
-                                        RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                        "true",
-                                        SchemaRegistryConfigs.URL,
-                                        "http://localhost:8081")));
-
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () ->
-                                ConnectorConfigProvider.minimalWith(
-                                        adapterDir.toString(),
-                                        Map.of(
-                                                RECORD_KEY_EVALUATOR_TYPE,
-                                                "PROTOBUF",
-                                                RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                                "true",
-                                                SchemaRegistryConfigs.URL,
-                                                "http://localhost:8081",
-                                                SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER,
-                                                SchemaRegistryProvider.AZURE.toString(),
-                                                SchemaRegistryConfigs.AZURE_CLIENT_ID,
-                                                "azure-client-id",
-                                                SchemaRegistryConfigs.AZURE_CLIENT_SECRET,
-                                                "azure-client-secret",
-                                                SchemaRegistryConfigs.AZURE_TENANT_ID,
-                                                "azure-tenant-id")));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Schema registry provider [AZURE] does not support Protobuf schema evaluation for record key");
-
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () ->
-                                ConnectorConfigProvider.minimalWith(
-                                        adapterDir.toString(),
-                                        Map.of(RECORD_VALUE_EVALUATOR_TYPE, "PROTOBUF")));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Specify a valid file path for [record.value.evaluator.schema.path] or set [record.value.evaluator.schema.registry.enable] to true");
-
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () ->
-                                ConnectorConfigProvider.minimalWith(
-                                        adapterDir.toString(),
-                                        Map.of(
-                                                RECORD_VALUE_EVALUATOR_TYPE,
-                                                "PROTOBUF",
-                                                RECORD_VALUE_EVALUATOR_SCHEMA_PATH,
-                                                protoValueSchemaFile.getFileName().toString())));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Missing required parameter [record.value.evaluator.protobuf.message.type]");
+        // Test that providing schema registry URL and provider does not throw an exception
 
         config =
                 ConnectorConfigProvider.minimalWith(
                         adapterDir.toString(),
                         Map.of(
-                                RECORD_VALUE_EVALUATOR_TYPE,
-                                "PROTOBUF",
-                                RECORD_VALUE_EVALUATOR_SCHEMA_PATH,
-                                protoValueSchemaFile.getFileName().toString(),
-                                RECORD_VALUE_EVALUATOR_PROTOBUF_MESSAGE_TYPE,
-                                "valueMessage"));
-        assertThat(config.getProtobufValueMessageType()).isEqualTo("valueMessage");
+                                tpeConfigKey,
+                                "AVRO",
+                                schemaRegistryEnableConfigKey,
+                                "true",
+                                SchemaRegistryConfigs.URL,
+                                "http://localhost:8081"));
+        assertThat(config.isSchemaRegistryEnabled()).isTrue();
+        assertThat(config.isSchemaRegistryEnabled(isKey)).isTrue();
+        assertThat(config.isSchemaRegistryEnabled(!isKey)).isFalse();
+    }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldManageSettingsForAvro(boolean isKey) {
+        String tpeConfigKey = isKey ? RECORD_KEY_EVALUATOR_TYPE : RECORD_VALUE_EVALUATOR_TYPE;
+        String schemaPathConfigKey =
+                isKey ? RECORD_KEY_EVALUATOR_SCHEMA_PATH : RECORD_VALUE_EVALUATOR_SCHEMA_PATH;
+        Path schemaPath = isKey ? protoKeySchemaFile : protoValueSchemaFile;
+        String schemaRegistryEnableConfigKey =
+                isKey
+                        ? RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE
+                        : RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE;
+        // Test that schema path or schema registry enable flag is required for AVRO evaluator
+        ConfigException ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(), Map.of(tpeConfigKey, "AVRO")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid file path for [%s] or set [%s] to true"
+                                .formatted(schemaPathConfigKey, schemaRegistryEnableConfigKey));
+
+        // Test that schema path is required if schema registry is not enabled
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(),
+                                        Map.of(tpeConfigKey, "AVRO", schemaPathConfigKey, "")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter [%s]".formatted(schemaPathConfigKey));
+
+        // Test that schema path must point to an existing file
         ce =
                 assertThrows(
                         ConfigException.class,
@@ -1221,25 +1187,165 @@ class ConnectorConfigTest {
                                 ConnectorConfigProvider.minimalWith(
                                         adapterDir.toString(),
                                         Map.of(
-                                                RECORD_VALUE_EVALUATOR_TYPE,
-                                                "PROTOBUF",
-                                                RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
+                                                tpeConfigKey,
+                                                "AVRO",
+                                                schemaPathConfigKey,
+                                                "invalidPath")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Not found file [%s/invalidPath] specified in [%s]"
+                                .formatted(adapterDir, schemaPathConfigKey));
+
+        // Test that valid configuration with schema path does not throw an exception
+        ConnectorConfig config =
+                ConnectorConfigProvider.minimalWith(
+                        adapterDir.toString(),
+                        Map.of(
+                                tpeConfigKey,
+                                "AVRO",
+                                schemaPathConfigKey,
+                                schemaPath.getFileName().toString()));
+        assertThat(config.getFile(schemaPathConfigKey))
+                .isEqualTo(schemaPath.toAbsolutePath().toString());
+        assertThat(config.hasSchemaPath(isKey)).isTrue();
+        assertThat(config.hasSchemaPath(!isKey)).isFalse();
+
+        // Test that schema registry URL is required if schema registry is enabled
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(),
+                                        Map.of(
+                                                tpeConfigKey,
+                                                "AVRO",
+                                                schemaRegistryEnableConfigKey,
                                                 "true")));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo("Missing required parameter [schema.registry.url]");
 
-        assertDoesNotThrow(
-                () ->
-                        ConnectorConfigProvider.minimalWith(
-                                adapterDir.toString(),
-                                Map.of(
-                                        RECORD_VALUE_EVALUATOR_TYPE,
-                                        "PROTOBUF",
-                                        RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                        "true",
-                                        SchemaRegistryConfigs.URL,
-                                        "http://localhost:8081")));
+        // Test that providing schema registry URL and provider does not throw an exception
+        config =
+                ConnectorConfigProvider.minimalWith(
+                        adapterDir.toString(),
+                        Map.of(
+                                tpeConfigKey,
+                                "AVRO",
+                                schemaRegistryEnableConfigKey,
+                                "true",
+                                SchemaRegistryConfigs.URL,
+                                "http://localhost:8081"));
+        assertThat(config.isSchemaRegistryEnabled()).isTrue();
+        assertThat(config.isSchemaRegistryEnabled(isKey)).isTrue();
+        assertThat(config.isSchemaRegistryEnabled(!isKey)).isFalse();
+
+        // Test that schema path and schema registry enable are mutually exclusive
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(),
+                                        Map.of(
+                                                tpeConfigKey,
+                                                "AVRO",
+                                                schemaPathConfigKey,
+                                                schemaPath.getFileName().toString(),
+                                                schemaRegistryEnableConfigKey,
+                                                "true",
+                                                SchemaRegistryConfigs.URL,
+                                                "http://localhost:8081")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Parameters [%s] and [%s] are mutually exclusive"
+                                .formatted(schemaPathConfigKey, schemaRegistryEnableConfigKey));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldManageSettingsForProtobuf(boolean isKey) {
+        String typeConfigKey = isKey ? RECORD_KEY_EVALUATOR_TYPE : RECORD_VALUE_EVALUATOR_TYPE;
+        String schemaPathConfigKey =
+                isKey ? RECORD_KEY_EVALUATOR_SCHEMA_PATH : RECORD_VALUE_EVALUATOR_SCHEMA_PATH;
+        Path schemaPath = isKey ? protoKeySchemaFile : protoValueSchemaFile;
+        String schemaRegistryEnableConfigKey =
+                isKey
+                        ? RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE
+                        : RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE;
+        String messageTypeConfigKey =
+                isKey
+                        ? RECORD_KEY_EVALUATOR_PROTOBUF_MESSAGE_TYPE
+                        : RECORD_VALUE_EVALUATOR_PROTOBUF_MESSAGE_TYPE;
+
+        // Test that schema path or schema registry enable flag is required for PROTOBUF evaluator
+        ConfigException ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(), Map.of(typeConfigKey, "PROTOBUF")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid file path for [%s] or set [%s] to true"
+                                .formatted(schemaPathConfigKey, schemaRegistryEnableConfigKey));
+
+        // Test that schema path is required if schema registry is not enabled
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(),
+                                        Map.of(
+                                                typeConfigKey,
+                                                "PROTOBUF",
+                                                schemaPathConfigKey,
+                                                "")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter [%s]".formatted(schemaPathConfigKey));
+
+        // Test that schema path must point to an existing file
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(),
+                                        Map.of(
+                                                typeConfigKey,
+                                                "PROTOBUF",
+                                                schemaPathConfigKey,
+                                                "invalidPath")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Not found file [%s/invalidPath] specified in [%s]"
+                                .formatted(adapterDir.toString(), schemaPathConfigKey));
+
+        // Test that message type is required if schema path points to an existing file
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(),
+                                        Map.of(
+                                                typeConfigKey,
+                                                "PROTOBUF",
+                                                schemaPathConfigKey,
+                                                schemaPath.getFileName().toString())));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Parameter [%s] is required if [%s] is set"
+                                .formatted(messageTypeConfigKey, schemaPathConfigKey));
 
         ce =
                 assertThrows(
@@ -1248,9 +1354,76 @@ class ConnectorConfigTest {
                                 ConnectorConfigProvider.minimalWith(
                                         adapterDir.toString(),
                                         Map.of(
-                                                RECORD_VALUE_EVALUATOR_TYPE,
+                                                typeConfigKey,
                                                 "PROTOBUF",
-                                                RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
+                                                schemaPathConfigKey,
+                                                schemaPath.getFileName().toString(),
+                                                messageTypeConfigKey,
+                                                "")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter [%s]".formatted(messageTypeConfigKey));
+
+        // Test that valid configuration with schema path and message type does not throw an
+        // exception
+        ConnectorConfig config =
+                ConnectorConfigProvider.minimalWith(
+                        adapterDir.toString(),
+                        Map.of(
+                                typeConfigKey,
+                                "PROTOBUF",
+                                schemaPathConfigKey,
+                                schemaPath.getFileName().toString(),
+                                messageTypeConfigKey,
+                                "keyMessage"));
+        assertThat(config.getFile(schemaPathConfigKey))
+                .isEqualTo(schemaPath.toAbsolutePath().toString());
+        assertThat(config.hasSchemaPath(isKey)).isTrue();
+        assertThat(config.hasSchemaPath(!isKey)).isFalse();
+        assertThat(config.getProtobufMessageType(isKey)).isEqualTo("keyMessage");
+
+        // Test that schema registry URL is required if schema registry is enabled
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(),
+                                        Map.of(
+                                                typeConfigKey,
+                                                "PROTOBUF",
+                                                schemaRegistryEnableConfigKey,
+                                                "true")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo("Missing required parameter [schema.registry.url]");
+
+        // Test that providing schema registry URL and provider does not throw an exception
+        config =
+                ConnectorConfigProvider.minimalWith(
+                        adapterDir.toString(),
+                        Map.of(
+                                typeConfigKey,
+                                "PROTOBUF",
+                                schemaRegistryEnableConfigKey,
+                                "true",
+                                SchemaRegistryConfigs.URL,
+                                "http://localhost:8081"));
+        assertThat(config.isSchemaRegistryEnabled()).isTrue();
+        assertThat(config.isSchemaRegistryEnabled(isKey)).isTrue();
+        assertThat(config.isSchemaRegistryEnabled(!isKey)).isFalse();
+
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(),
+                                        Map.of(
+                                                typeConfigKey,
+                                                "PROTOBUF",
+                                                schemaRegistryEnableConfigKey,
                                                 "true",
                                                 SchemaRegistryConfigs.URL,
                                                 "http://localhost:8081",
@@ -1265,7 +1438,30 @@ class ConnectorConfigTest {
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
-                        "Schema registry provider [AZURE] does not support Protobuf schema evaluation for record value");
+                        "Schema registry provider [AZURE] does not support Protobuf schema evaluation for record "
+                                + (isKey ? "key" : "value"));
+
+        // Test that schema path and schema registry enable are mutually exclusive
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                ConnectorConfigProvider.minimalWith(
+                                        adapterDir.toString(),
+                                        Map.of(
+                                                typeConfigKey,
+                                                "PROTOBUF",
+                                                schemaPathConfigKey,
+                                                schemaPath.getFileName().toString(),
+                                                schemaRegistryEnableConfigKey,
+                                                "true",
+                                                SchemaRegistryConfigs.URL,
+                                                "http://localhost:8081")));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Parameters [%s] and [%s] are mutually exclusive"
+                                .formatted(schemaPathConfigKey, schemaRegistryEnableConfigKey));
     }
 
     @Test
@@ -1866,31 +2062,10 @@ class ConnectorConfigTest {
     }
 
     @Test
-    void shouldGetEncryptionEnabled() {
-        ConnectorConfig config =
-                ConnectorConfig.newConfig(adapterDir.toFile(), standardParameters());
-        assertThat(config.encryptionConfig().isEnabled()).isFalse();
-    }
-
-    @Test
-    void shouldGetAuthenticationEnabled() {
+    void shouldGetDefaultAuthenticationEnablement() {
         ConnectorConfig config =
                 ConnectorConfig.newConfig(adapterDir.toFile(), standardParameters());
         assertThat(config.isAuthenticationEnabled()).isFalse();
-    }
-
-    @Test
-    void shouldGetDefaultEvaluator() {
-        ConnectorConfig config = ConnectorConfigProvider.minimal(adapterDir.toString());
-        assertThat(config.getKeyEvaluator()).isEqualTo(STRING);
-        assertThat(config.getValueEvaluator()).isEqualTo(STRING);
-
-        assertThat(config.isSchemaRegistryEnabledForKey()).isFalse();
-        assertThat(config.isSchemaRegistryEnabledForValue()).isFalse();
-        assertThat(config.isSchemaRegistryEnabled()).isFalse();
-        assertThat(config.hasKeySchemaFile()).isFalse();
-        assertThat(config.hasValueSchemaFile()).isFalse();
-        assertThat(config.hasSchemaFile()).isFalse();
     }
 
     @Test
@@ -2060,60 +2235,6 @@ class ConnectorConfigTest {
     }
 
     @Test
-    void shouldManageSchemaFiles() {
-        ConnectorConfig configWithoutSchemas =
-                ConnectorConfigProvider.minimal(adapterDir.toString());
-        assertThat(configWithoutSchemas.getFile(RECORD_KEY_EVALUATOR_SCHEMA_PATH)).isNull();
-        assertThat(configWithoutSchemas.getFile(RECORD_VALUE_EVALUATOR_SCHEMA_PATH)).isNull();
-        assertThat(configWithoutSchemas.hasKeySchemaFile()).isFalse();
-        assertThat(configWithoutSchemas.hasValueSchemaFile()).isFalse();
-        assertThat(configWithoutSchemas.hasSchemaFile()).isFalse();
-
-        ConnectorConfig configWithKeySchema =
-                ConnectorConfigProvider.minimalWith(
-                        adapterDir.toString(),
-                        Map.of(
-                                RECORD_KEY_EVALUATOR_SCHEMA_PATH,
-                                avroKeySchemaFile.getFileName().toString()));
-
-        assertThat(configWithKeySchema.getFile(RECORD_KEY_EVALUATOR_SCHEMA_PATH))
-                .isEqualTo(avroKeySchemaFile.toString());
-        assertThat(configWithKeySchema.hasKeySchemaFile()).isTrue();
-        assertThat(configWithKeySchema.hasValueSchemaFile()).isFalse();
-        assertThat(configWithKeySchema.hasSchemaFile()).isTrue();
-
-        ConnectorConfig configWithValueSchema =
-                ConnectorConfigProvider.minimalWith(
-                        adapterDir.toString(),
-                        Map.of(
-                                RECORD_VALUE_EVALUATOR_SCHEMA_PATH,
-                                avroValueSchemaFile.getFileName().toString()));
-
-        assertThat(configWithValueSchema.getFile(RECORD_VALUE_EVALUATOR_SCHEMA_PATH))
-                .isEqualTo(avroValueSchemaFile.toString());
-        assertThat(configWithValueSchema.hasKeySchemaFile()).isFalse();
-        assertThat(configWithValueSchema.hasValueSchemaFile()).isTrue();
-        assertThat(configWithValueSchema.hasSchemaFile()).isTrue();
-
-        ConnectorConfig configWithKeyAndValueSchemas =
-                ConnectorConfigProvider.minimalWith(
-                        adapterDir.toString(),
-                        Map.of(
-                                RECORD_KEY_EVALUATOR_SCHEMA_PATH,
-                                        avroKeySchemaFile.getFileName().toString(),
-                                RECORD_VALUE_EVALUATOR_SCHEMA_PATH,
-                                        avroValueSchemaFile.getFileName().toString()));
-
-        assertThat(configWithKeyAndValueSchemas.getFile(RECORD_KEY_EVALUATOR_SCHEMA_PATH))
-                .isEqualTo(avroKeySchemaFile.toString());
-        assertThat(configWithKeyAndValueSchemas.getFile(RECORD_VALUE_EVALUATOR_SCHEMA_PATH))
-                .isEqualTo(avroValueSchemaFile.toString());
-        assertThat(configWithKeyAndValueSchemas.hasKeySchemaFile()).isTrue();
-        assertThat(configWithKeyAndValueSchemas.hasValueSchemaFile()).isTrue();
-        assertThat(configWithKeyAndValueSchemas.hasSchemaFile()).isTrue();
-    }
-
-    @Test
     void shouldNoGetNonExistingNonRequiredInt() {
         ConnectorConfig config = ConnectorConfigProvider.minimal(adapterDir.toString());
         assertThat(config.getNonNegativeIntStr(CONSUMER_RECONNECT_BACKOFF_MAX_MS_CONFIG)).isNull();
@@ -2125,21 +2246,15 @@ class ConnectorConfigTest {
     }
 
     @Test
-    void shouldNotAccessEncryptionSettings() {
-        ConnectorConfig config =
-                ConnectorConfig.newConfig(adapterDir.toFile(), standardParameters());
-
-        EncryptionConfig encryptionConfig = config.encryptionConfig();
-        assertThat(encryptionConfig.isEnabled()).isFalse();
-    }
-
-    @Test
     void shouldGetDefaultEncryptionSettings() {
         Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.putAll(enableEncryption());
-
         ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-        assertThat(config.encryptionConfig().isEnabled()).isTrue();
+        assertThat(config.isEncryptionEnabled()).isFalse();
+
+        updatedConfig.putAll(enableEncryption());
+        config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
+        assertThat(config.isEncryptionEnabled()).isTrue();
+
         Properties props = config.baseConsumerProps();
         assertThat(props)
                 .containsAtLeast(
@@ -2312,7 +2427,6 @@ class ConnectorConfigTest {
     void shouldNotAccessAuthenticationSettings() {
         ConnectorConfig config =
                 ConnectorConfig.newConfig(adapterDir.toFile(), standardParameters());
-
         assertThat(config.isAuthenticationEnabled()).isFalse();
 
         List<Executable> executables =
@@ -2681,523 +2795,80 @@ class ConnectorConfigTest {
     }
 
     @Test
-    void shouldSpecifyRequiredParamsForConfluentSchemaRegistry() {
+    void shouldGetDefaultSchemaRegistrySettings() {
         Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.put(RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
-        updatedConfig.put(URL, "http://localhost:8080");
-
-        updatedConfig.put(SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER, null);
-        ConfigException ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Specify a valid value for parameter [schema.registry.provider]");
-
-        updatedConfig.put(SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER, "INVALID");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Specify a valid value for parameter [schema.registry.provider]");
-
-        updatedConfig.put(SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER, "CONFLUENT");
+        updatedConfig.put(RECORD_VALUE_EVALUATOR_TYPE, "JSON");
         ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-        assertThat(config.isSchemaRegistryEnabled()).isTrue();
-        assertThat(config.schemaRegistryUrl()).isEqualTo("http://localhost:8080");
-        assertThat(config.schemaRegistryProvider()).isEqualTo(SchemaRegistryProvider.CONFLUENT);
-    }
+        int currentPropertiesSize = config.baseConsumerProps().size();
 
-    @Test
-    void shouldSpecifyRequiredParamsForAzureSchemaRegistry() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.put(RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
-        updatedConfig.put(URL, "http://localhost:8080");
-
-        updatedConfig.put(SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER, null);
-        ConfigException ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Specify a valid value for parameter [schema.registry.provider]");
-
-        updatedConfig.put(SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER, "INVALID");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Specify a valid value for parameter [schema.registry.provider]");
-
-        updatedConfig.put(
-                SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER,
-                SchemaRegistryProvider.AZURE.toString());
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Missing required parameter [schema.registry.azure.tenant.id]");
-
-        updatedConfig.put(SchemaRegistryConfigs.AZURE_TENANT_ID, "");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Specify a valid value for parameter [schema.registry.azure.tenant.id]");
-
-        updatedConfig.put(
-                SchemaRegistryConfigs.AZURE_TENANT_ID, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Missing required parameter [schema.registry.azure.client.id]");
-
-        updatedConfig.put(SchemaRegistryConfigs.AZURE_CLIENT_ID, "");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Specify a valid value for parameter [schema.registry.azure.client.id]");
-
-        updatedConfig.put(SchemaRegistryConfigs.AZURE_CLIENT_ID, "client-id");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo("Missing required parameter [schema.registry.azure.client.secret]");
-
-        updatedConfig.put(SchemaRegistryConfigs.AZURE_CLIENT_SECRET, "");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Specify a valid value for parameter [schema.registry.azure.client.secret]");
-
-        updatedConfig.put(SchemaRegistryConfigs.AZURE_CLIENT_SECRET, "client-secret");
-
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-        assertThat(config.isSchemaRegistryEnabled()).isTrue();
-        assertThat(config.schemaRegistryUrl()).isEqualTo("http://localhost:8080");
-        assertThat(config.schemaRegistryProvider()).isEqualTo(SchemaRegistryProvider.AZURE);
-        assertThat(config.azureTenantId()).isEqualTo("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
-        assertThat(config.azureClientId()).isEqualTo("client-id");
-        assertThat(config.azureClientSecret()).isEqualTo("client-secret");
-    }
-
-    @Test
-    void shouldNotAccessSchemaRegistrySettings() {
-        ConnectorConfig config =
-                ConnectorConfig.newConfig(adapterDir.toFile(), standardParameters());
-
-        assertThat(config.isSchemaRegistryEnabled()).isFalse();
-        List<Executable> executables =
-                List.of(
-                        () -> config.isConfluentSchemaRegistryEncryptionEnabled(),
-                        () -> config.confluentSchemaRegistryEnabledProtocols(),
-                        () -> config.confluentSchemaRegistryEnabledProtocolsAsStr(),
-                        () -> config.confluentSchemaRegistrySslProtocol(),
-                        () -> config.confluentSchemaRegistryTruststoreType(),
-                        () -> config.confluentSchemaRegistryTruststorePath(),
-                        () -> config.confluentSchemaRegistryTruststorePassword(),
-                        () -> config.isConfluentSchemaRegistryHostNameVerificationEnabled(),
-                        () -> config.confluentSchemaRegistryCipherSuites(),
-                        () -> config.confluentSchemaRegistryCipherSuitesAsStr(),
-                        () -> config.confluentSchemaRegistrySslProvider(),
-                        () -> config.isSchemaRegistryBasicAuthenticationEnabled(),
-                        () -> config.azureClientId(),
-                        () -> config.azureTenantId(),
-                        () -> config.azureClientSecret());
-        for (Executable executable : executables) {
-            ConfigException ce = assertThrows(ConfigException.class, executable);
-            assertThat(ce)
-                    .hasMessageThat()
-                    .isEqualTo(
-                            "Neither parameter [record.key.evaluator.schema.registry.enable] nor parameter [record.value.evaluator.schema.registry.enable] are enabled");
-        }
-    }
-
-    @Test
-    void shouldNotAccessAzureSchemaRegistrySettings() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.put(RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
-        updatedConfig.put(URL, "http://localhost:8080");
-
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-        assertThat(config.schemaRegistryUrl()).isEqualTo("http://localhost:8080");
-        List<Executable> executables =
-                List.of(
-                        () -> config.azureTenantId(),
-                        () -> config.azureClientId(),
-                        () -> config.azureClientSecret());
-
-        for (Executable executable : executables) {
-            ConfigException ce = assertThrows(ConfigException.class, executable);
-            assertThat(ce)
-                    .hasMessageThat()
-                    .isEqualTo("Parameter [schema.registry.provider] is not set to [AZURE]");
-        }
-    }
-
-    @Test
-    void shouldNotAccessConfluentSchemaRegistrySettings() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.put(URL, "http://localhost:8080");
-        updatedConfig.put(RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
-        updatedConfig.put(
-                SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER,
-                SchemaRegistryProvider.AZURE.toString());
-        updatedConfig.put(
-                SchemaRegistryConfigs.AZURE_TENANT_ID, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
-        updatedConfig.put(SchemaRegistryConfigs.AZURE_CLIENT_ID, "client-id");
-        updatedConfig.put(SchemaRegistryConfigs.AZURE_CLIENT_SECRET, "client-secret");
-
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-        assertThat(config.schemaRegistryUrl()).isEqualTo("http://localhost:8080");
-
-        List<Executable> executables =
-                List.of(
-                        () -> config.isConfluentSchemaRegistryEncryptionEnabled(),
-                        () -> config.confluentSchemaRegistryEnabledProtocols(),
-                        () -> config.confluentSchemaRegistryEnabledProtocolsAsStr(),
-                        () -> config.confluentSchemaRegistrySslProtocol(),
-                        () -> config.confluentSchemaRegistryTruststoreType(),
-                        () -> config.confluentSchemaRegistryTruststorePath(),
-                        () -> config.confluentSchemaRegistryTruststorePassword(),
-                        () -> config.isConfluentSchemaRegistryHostNameVerificationEnabled(),
-                        () -> config.confluentSchemaRegistryCipherSuites(),
-                        () -> config.confluentSchemaRegistryCipherSuitesAsStr(),
-                        () -> config.confluentSchemaRegistrySslProvider(),
-                        () -> config.isSchemaRegistryBasicAuthenticationEnabled());
-        for (Executable executable : executables) {
-            ConfigException ce = assertThrows(ConfigException.class, executable);
-            assertThat(ce)
-                    .hasMessageThat()
-                    .isEqualTo("Parameter [schema.registry.provider] is not set to [CONFLUENT]");
-        }
-    }
-
-    @Test
-    void shouldNotAccessConfluentSchemaRegistryEncryptionSettings() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
         updatedConfig.put(RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
         updatedConfig.put(URL, "http://localhost:8080");
+        config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
 
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-        assertThat(config.schemaRegistryUrl()).isEqualTo("http://localhost:8080");
-        assertThat(config.isConfluentSchemaRegistryEncryptionEnabled()).isFalse();
-
-        List<Executable> executables =
-                List.of(
-                        () -> config.confluentSchemaRegistryEnabledProtocols(),
-                        () -> config.confluentSchemaRegistryEnabledProtocolsAsStr(),
-                        () -> config.confluentSchemaRegistrySslProtocol(),
-                        () -> config.confluentSchemaRegistryTruststoreType(),
-                        () -> config.confluentSchemaRegistryTruststorePath(),
-                        () -> config.confluentSchemaRegistryTruststorePassword(),
-                        () -> config.isConfluentSchemaRegistryHostNameVerificationEnabled(),
-                        () -> config.confluentSchemaRegistryCipherSuites(),
-                        () -> config.confluentSchemaRegistryCipherSuitesAsStr(),
-                        () -> config.confluentSchemaRegistrySslProvider());
-        for (Executable executable : executables) {
-            ConfigException ce = assertThrows(ConfigException.class, executable);
-            assertThat(ce)
-                    .hasMessageThat()
-                    .isEqualTo("Parameter [schema.registry.url] is not set to https protocol");
-        }
+        assertThat(config.schemaRegistryConfig().schemaRegistryProvider()).isEqualTo(CONFLUENT);
+        assertThat(config.schemaRegistryConfig().schemaRegistryUrl())
+                .isEqualTo("http://localhost:8080");
+        assertThat(config.baseConsumerProps()).hasSize(currentPropertiesSize + 1);
     }
 
     @Test
     void shouldGetDefaultConfluentSchemaRegistryEncryptionSettings() {
         Map<String, String> updatedConfig = new HashMap<>(standardParameters());
+        updatedConfig.put(RECORD_VALUE_EVALUATOR_TYPE, "JSON");
         updatedConfig.put(RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
-        updatedConfig.put(URL, "https://localhost:8080");
-
+        updatedConfig.put(URL, "http://localhost:8080");
         ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-        assertThat(config.schemaRegistryUrl()).isEqualTo("https://localhost:8080");
 
-        assertThat(config.isSchemaRegistryEnabled()).isTrue();
-        assertThat(config.confluentSchemaRegistryEnabledProtocols())
-                .containsExactly(TLSv12, TLSv13);
-        assertThat(config.confluentSchemaRegistryEnabledProtocolsAsStr())
-                .isEqualTo("TLSv1.2,TLSv1.3");
-        assertThat(config.confluentSchemaRegistrySslProtocol().toString()).isEqualTo("TLSv1.3");
-        assertThat(config.confluentSchemaRegistryTruststoreType().toString()).isEqualTo("PKCS12");
-        assertThat(config.confluentSchemaRegistryTruststorePath()).isNull();
-        assertThat(config.confluentSchemaRegistryTruststorePassword()).isNull();
-        assertThat(config.isConfluentSchemaRegistryHostNameVerificationEnabled()).isFalse();
-        assertThat(config.confluentSchemaRegistryCipherSuites()).isEmpty();
-        assertThat(config.confluentSchemaRegistryCipherSuitesAsStr()).isNull();
-        assertThat(config.confluentSchemaRegistrySslProvider()).isNull();
-        assertThat(config.isConfluentSchemaRegistryKeystoreEnabled()).isFalse();
+        Properties baseConsumerProps = config.baseConsumerProps();
+        int currentPropertiesSize = baseConsumerProps.size();
 
+        // Override Confluent Schema Registry URL to enable encryption
+        updatedConfig.put(URL, "https://localhost:8080");
+        config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
+
+        assertThat(config.schemaRegistryConfig().schemaRegistryUrl())
+                .isEqualTo("https://localhost:8080");
+
+        // Only default Confluent Schema Registry encryption settings should be applied
         Properties props = config.baseConsumerProps();
-        assertThat(props)
-                .containsAtLeast(
-                        "schema.registry." + SslConfigs.SSL_PROTOCOL_CONFIG,
-                        "TLSv1.3",
-                        "schema.registry." + SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG,
-                        "TLSv1.2,TLSv1.3",
-                        "schema.registry." + SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG,
-                        "PKCS12",
-                        "schema.registry."
-                                + SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG,
-                        "");
-        assertThat(props)
-                .doesNotContainKey("schema.registry." + SslConfigs.SSL_CIPHER_SUITES_CONFIG);
-
-        List<Executable> executables =
-                List.of(
-                        () -> config.confluentSchemaRegistryKeystorePath(),
-                        () -> config.confluentSchemaRegistryKeystorePassword(),
-                        () -> config.confluentSchemaRegistryKeystoreType(),
-                        () -> config.schemaRegistryKeyPassword());
-        for (Executable executable : executables) {
-            ConfigException ce = assertThrows(ConfigException.class, executable);
-            assertThat(ce)
-                    .hasMessageThat()
-                    .isEqualTo(
-                            "Parameter [schema.registry.confluent.encryption.keystore.enable] is not enabled");
-        }
+        assertThat(props).hasSize(currentPropertiesSize + 4);
     }
 
     @Test
-    void shouldOverrideConfluentSchemaRegistryEncryptionSettings() {
+    void shouldOverrideConfluentSchemaRegistrySettings() {
         Map<String, String> updatedConfig = new HashMap<>(standardParameters());
+        updatedConfig.put(RECORD_VALUE_EVALUATOR_TYPE, "JSON");
         updatedConfig.put(RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
+        // Override Confluent Schema Registry URL to enable encryption
         updatedConfig.put(URL, "https://localhost:8080");
-        updatedConfig.put(SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER, "CONFLUENT");
-        updatedConfig.put(CONFLUENT_TRUSTSTORE_PATH, trustStoreFile.getFileName().toString());
-        updatedConfig.put(CONFLUENT_TRUSTSTORE_PASSWORD, "truststore-password");
-        updatedConfig.put(CONFLUENT_SSL_ENABLED_PROTOCOLS, "TLSv1.2");
+
+        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
+        int currentPropertiesSize = config.baseConsumerProps().size();
+
+        // Override Confluent Schema Registry encryption settings
         updatedConfig.put(CONFLUENT_SSL_PROTOCOL, "TLSv1.2");
-        updatedConfig.put(CONFLUENT_TRUSTSTORE_TYPE, "JKS");
+        updatedConfig.put(CONFLUENT_SSL_ENABLED_PROTOCOLS, "TLSv1.2");
         updatedConfig.put(
                 CONFLUENT_SSL_CIPHER_SUITES,
                 "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,TLS_RSA_WITH_AES_256_CBC_SHA");
         updatedConfig.put(CONFLUENT_HOSTNAME_VERIFICATION_ENABLE, "true");
-
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-
-        assertThat(config.isConfluentSchemaRegistryEncryptionEnabled()).isTrue();
-        assertThat(config.confluentSchemaRegistryEnabledProtocols()).containsExactly(TLSv12);
-        assertThat(config.confluentSchemaRegistryEnabledProtocolsAsStr()).isEqualTo("TLSv1.2");
-        assertThat(config.confluentSchemaRegistrySslProtocol().toString()).isEqualTo("TLSv1.2");
-        assertThat(config.confluentSchemaRegistryTruststoreType().toString()).isEqualTo("JKS");
-        assertThat(config.confluentSchemaRegistryTruststorePath())
-                .isEqualTo(trustStoreFile.toString());
-        assertThat(config.confluentSchemaRegistryTruststorePassword())
-                .isEqualTo("truststore-password");
-        assertThat(config.isConfluentSchemaRegistryHostNameVerificationEnabled()).isTrue();
-        assertThat(config.confluentSchemaRegistryCipherSuites())
-                .containsExactly(
-                        "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA", "TLS_RSA_WITH_AES_256_CBC_SHA");
-        assertThat(config.confluentSchemaRegistryCipherSuitesAsStr())
-                .isEqualTo("TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,TLS_RSA_WITH_AES_256_CBC_SHA");
-        assertThat(config.confluentSchemaRegistrySslProvider()).isNull();
-
-        Properties props = config.baseConsumerProps();
-        assertThat(props)
-                .containsEntry(
-                        "schema.registry."
-                                + SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG,
-                        "https");
-        assertThat(props)
-                .containsAtLeast(
-                        "schema.registry." + SslConfigs.SSL_PROTOCOL_CONFIG,
-                        "TLSv1.2",
-                        "schema.registry." + SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG,
-                        "TLSv1.2",
-                        "schema.registry." + SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG,
-                        "JKS",
-                        "schema.registry." + SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG,
-                        trustStoreFile.toString(),
-                        "schema.registry." + SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG,
-                        "truststore-password",
-                        "schema.registry." + SslConfigs.SSL_CIPHER_SUITES_CONFIG,
-                        "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,TLS_RSA_WITH_AES_256_CBC_SHA");
-    }
-
-    @Test
-    void shouldGetDefaultConfluentSchemaRegistryKeystoreSettings() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.put(RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
-        updatedConfig.put(URL, "https://localhost:8080");
-        updatedConfig.put(SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER, "CONFLUENT");
-
+        updatedConfig.put(CONFLUENT_TRUSTSTORE_PATH, trustStoreFile.getFileName().toString());
+        updatedConfig.put(CONFLUENT_TRUSTSTORE_PASSWORD, "truststore-password");
+        updatedConfig.put(CONFLUENT_TRUSTSTORE_TYPE, "JKS");
         updatedConfig.put(CONFLUENT_KEYSTORE_ENABLE, "true");
         updatedConfig.put(CONFLUENT_KEYSTORE_PATH, keyStoreFile.getFileName().toString());
         updatedConfig.put(CONFLUENT_KEYSTORE_PASSWORD, "keystore-password");
-
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-
-        assertThat(config.isConfluentSchemaRegistryKeystoreEnabled()).isTrue();
-        assertThat(config.confluentSchemaRegistryKeystorePath()).isEqualTo(keyStoreFile.toString());
-        assertThat(config.confluentSchemaRegistryKeystoreType().toString()).isEqualTo("PKCS12");
-        assertThat(config.confluentSchemaRegistryKeystorePassword()).isEqualTo("keystore-password");
-        assertThat(config.schemaRegistryKeyPassword()).isNull();
-
-        Properties props = config.baseConsumerProps();
-        assertThat(props)
-                .containsAtLeast(
-                        "schema.registry." + SslConfigs.SSL_KEYSTORE_TYPE_CONFIG,
-                        "PKCS12",
-                        "schema.registry." + SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG,
-                        "keystore-password",
-                        "schema.registry." + SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG,
-                        keyStoreFile.toString());
-        assertThat(props)
-                .doesNotContainKey("schema.registry." + SslConfigs.SSL_KEY_PASSWORD_CONFIG);
-    }
-
-    @Test
-    void shouldOverrideConfluentSchemaRegistryKeystoreSettings() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.put(RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
-        updatedConfig.put(URL, "https://localhost:8080");
-        updatedConfig.put(SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER, "CONFLUENT");
         updatedConfig.put(CONFLUENT_KEYSTORE_ENABLE, "true");
+        updatedConfig.put(CONFLUENT_KEYSTORE_PATH, keyStoreFile.getFileName().toString());
         updatedConfig.put(CONFLUENT_KEYSTORE_TYPE, "JKS");
-        updatedConfig.put(CONFLUENT_KEYSTORE_PATH, keyStoreFile.getFileName().toString());
-        updatedConfig.put(CONFLUENT_KEYSTORE_PASSWORD, "keystore-password");
-
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-
-        assertThat(config.schemaRegistryProvider()).isEqualTo(SchemaRegistryProvider.CONFLUENT);
-        assertThat(config.isConfluentSchemaRegistryKeystoreEnabled()).isTrue();
-        assertThat(config.confluentSchemaRegistryKeystoreType().toString()).isEqualTo("JKS");
-
-        updatedConfig.put(CONFLUENT_KEY_PASSWORD, "");
-        ConfigException ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Specify a valid value for parameter [schema.registry.confluent.encryption.keystore.key.password]");
-
         updatedConfig.put(CONFLUENT_KEY_PASSWORD, "key-password");
+
+        // Override Confluent Schema Registry basic authentication settings
+        updatedConfig.put(CONFLUENT_ENABLE_BASIC_AUTHENTICATION, "true");
+        updatedConfig.put(CONFLUENT_BASIC_AUTHENTICATION_USER_NAME, "user");
+        updatedConfig.put(CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD, "user:password");
+
         config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-        assertThat(config.schemaRegistryKeyPassword()).isEqualTo("key-password");
-
-        Properties props = config.baseConsumerProps();
-        assertThat(props)
-                .containsAtLeast(
-                        "schema.registry." + SslConfigs.SSL_KEYSTORE_TYPE_CONFIG,
-                        "JKS",
-                        "schema.registry." + SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG,
-                        "keystore-password",
-                        "schema.registry." + SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG,
-                        keyStoreFile.toString(),
-                        "schema.registry." + SslConfigs.SSL_KEY_PASSWORD_CONFIG,
-                        "key-password");
-    }
-
-    @Test
-    void shouldNotAccessConfluentSchemaRegistryBasicAuthenticationSettings() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.put(RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
-        updatedConfig.put(URL, "http://localhost:8080");
-        updatedConfig.put(SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER, "CONFLUENT");
-
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-        assertThat(config.isSchemaRegistryBasicAuthenticationEnabled()).isFalse();
-
-        List<Executable> executables =
-                List.of(
-                        () -> config.confluentSchemaRegistryBasicAuthenticationUserName(),
-                        () -> config.confluentSchemaRegistryBasicAuthenticationPassword());
-        for (Executable executable : executables) {
-            ConfigException ce = assertThrows(ConfigException.class, executable);
-            assertThat(ce)
-                    .hasMessageThat()
-                    .isEqualTo(
-                            "Parameter [schema.registry.confluent.basic.authentication.enable] is not enabled");
-        }
-    }
-
-    @Test
-    void shouldGetConfluentSchemaRegistryBasicAuthenticationSettings() {
-        Map<String, String> updatedConfig = new HashMap<>(standardParameters());
-        updatedConfig.put(RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE, "true");
-        updatedConfig.put(URL, "http://localhost:8080");
-        updatedConfig.put(SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER, "CONFLUENT");
-        updatedConfig.put(SchemaRegistryConfigs.CONFLUENT_ENABLE_BASIC_AUTHENTICATION, "true");
-
-        ConfigException ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Missing required parameter [schema.registry.confluent.basic.authentication.username]");
-
-        updatedConfig.put(CONFLUENT_BASIC_AUTHENTICATION_USER_NAME, "");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Specify a valid value for parameter [schema.registry.confluent.basic.authentication.username]");
-
-        updatedConfig.put(CONFLUENT_BASIC_AUTHENTICATION_USER_NAME, "username");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Missing required parameter [schema.registry.confluent.basic.authentication.password]");
-
-        updatedConfig.put(CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD, "");
-        ce =
-                assertThrows(
-                        ConfigException.class,
-                        () -> ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig));
-        assertThat(ce)
-                .hasMessageThat()
-                .isEqualTo(
-                        "Specify a valid value for parameter [schema.registry.confluent.basic.authentication.password]");
-
-        updatedConfig.put(CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD, "password");
-
-        ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
-        assertThat(config.isSchemaRegistryBasicAuthenticationEnabled()).isTrue();
-        assertThat(config.confluentSchemaRegistryBasicAuthenticationUserName())
-                .isEqualTo("username");
-        assertThat(config.confluentSchemaRegistryBasicAuthenticationPassword())
-                .isEqualTo("password");
-
-        Properties props = config.baseConsumerProps();
-        assertThat(props)
-                .containsAtLeast(
-                        BASIC_AUTH_CREDENTIALS_SOURCE,
-                        "USER_INFO",
-                        USER_INFO_CONFIG,
-                        "username:password");
+        assertThat(config.baseConsumerProps()).hasSize(currentPropertiesSize + 9);
     }
 }
