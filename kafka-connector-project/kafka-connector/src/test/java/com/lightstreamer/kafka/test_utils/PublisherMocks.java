@@ -148,6 +148,7 @@ public class PublisherMocks {
     public static class FakePayloadConverter implements PayloadConverter {
 
         final String name;
+        boolean isKey;
 
         public FakePayloadConverter() {
             this("default");
@@ -162,8 +163,17 @@ public class PublisherMocks {
         }
 
         @Override
+        public void configure(Map<String, ?> configs, boolean isKey) {
+            this.isKey = isKey;
+        }
+
+        @Override
         public byte[] serialize(String topic, JsonNode data) {
             throw new UnsupportedOperationException("Unimplemented method 'serialize'");
+        }
+
+        public boolean isKey() {
+            return isKey;
         }
     }
 }
