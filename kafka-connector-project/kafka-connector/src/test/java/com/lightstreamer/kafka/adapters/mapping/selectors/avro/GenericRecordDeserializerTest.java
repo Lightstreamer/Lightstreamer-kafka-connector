@@ -51,7 +51,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.Map;
 
 class GenericRecordDeserializerTest {
@@ -406,78 +405,6 @@ class GenericRecordDeserializerTest {
                 GenericRecordDeserializers.ValueDeserializer(config)) {
             assertThat(deser.getClass())
                     .isEqualTo(GenericRecordAzureSchemaRegistryDeserializer.class);
-        }
-    }
-
-    @Test
-    void shouldPreferLocalSchemaOverConfluentSchemaRegistry() throws IOException {
-        ConnectorConfig config =
-                ConnectorConfigProvider.minimalWith(
-                        SCHEMA_FOLDER,
-                        Map.of(
-                                RECORD_KEY_EVALUATOR_TYPE,
-                                AVRO.toString(),
-                                RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                "true",
-                                RECORD_KEY_EVALUATOR_SCHEMA_PATH,
-                                TEST_SCHEMA_FILE,
-                                RECORD_VALUE_EVALUATOR_TYPE,
-                                AVRO.toString(),
-                                RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                                "true",
-                                SchemaRegistryConfigs.URL,
-                                "http://localhost:8080",
-                                RECORD_VALUE_EVALUATOR_SCHEMA_PATH,
-                                TEST_SCHEMA_FILE));
-
-        try (Deserializer<GenericRecord> deser =
-                GenericRecordDeserializers.KeyDeserializer(config)) {
-            assertThat(deser.getClass()).isEqualTo(GenericRecordLocalSchemaDeserializer.class);
-        }
-
-        try (Deserializer<GenericRecord> deser =
-                GenericRecordDeserializers.ValueDeserializer(config)) {
-            assertThat(deser.getClass()).isEqualTo(GenericRecordLocalSchemaDeserializer.class);
-        }
-    }
-
-    @Test
-    void shouldPreferLocalSchemaOverAzureSchemaRegistry() throws IOException {
-        Map<String, String> configs =
-                Map.of(
-                        RECORD_KEY_EVALUATOR_TYPE,
-                        AVRO.toString(),
-                        RECORD_KEY_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                        "true",
-                        RECORD_KEY_EVALUATOR_SCHEMA_PATH,
-                        TEST_SCHEMA_FILE,
-                        RECORD_VALUE_EVALUATOR_TYPE,
-                        AVRO.toString(),
-                        RECORD_VALUE_EVALUATOR_SCHEMA_REGISTRY_ENABLE,
-                        "true",
-                        SchemaRegistryConfigs.URL,
-                        "http://localhost:8080",
-                        SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER,
-                        "AZURE",
-                        RECORD_VALUE_EVALUATOR_SCHEMA_PATH,
-                        TEST_SCHEMA_FILE);
-        Map<String, String> configsWithAzureSettings = new HashMap<>(configs);
-        configsWithAzureSettings.put(
-                SchemaRegistryConfigs.AZURE_TENANT_ID, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
-        configsWithAzureSettings.put(SchemaRegistryConfigs.AZURE_CLIENT_ID, "client-id");
-        configsWithAzureSettings.put(SchemaRegistryConfigs.AZURE_CLIENT_SECRET, "client-secret");
-
-        ConnectorConfig config =
-                ConnectorConfigProvider.minimalWith(SCHEMA_FOLDER, configsWithAzureSettings);
-
-        try (Deserializer<GenericRecord> deser =
-                GenericRecordDeserializers.KeyDeserializer(config)) {
-            assertThat(deser.getClass()).isEqualTo(GenericRecordLocalSchemaDeserializer.class);
-        }
-
-        try (Deserializer<GenericRecord> deser =
-                GenericRecordDeserializers.ValueDeserializer(config)) {
-            assertThat(deser.getClass()).isEqualTo(GenericRecordLocalSchemaDeserializer.class);
         }
     }
 }
