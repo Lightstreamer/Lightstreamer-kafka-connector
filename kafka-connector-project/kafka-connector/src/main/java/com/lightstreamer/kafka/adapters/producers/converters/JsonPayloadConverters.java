@@ -18,19 +18,31 @@
 package com.lightstreamer.kafka.adapters.producers.converters;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeType;
+import com.google.protobuf.Descriptors.Descriptor;
+import com.google.protobuf.Descriptors.DescriptorValidationException;
 import com.google.protobuf.DynamicMessage;
+import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.util.JsonFormat;
 import com.lightstreamer.kafka.adapters.pub.messages.converters.PayloadConverter;
+import com.lightstreamer.kafka.common.config.ConfigException;
 
-import io.confluent.kafka.serializers.KafkaAvroSerializer;
+import io.confluent.kafka.schemaregistry.json.JsonSchema;
+import io.confluent.kafka.schemaregistry.json.JsonSchemaUtils;
+import io.confluent.kafka.schemaregistry.protobuf.dynamic.DynamicSchema;
 import io.confluent.kafka.serializers.KafkaJsonSerializer;
-import io.confluent.kafka.serializers.protobuf.KafkaProtobufSerializer;
+import io.confluent.kafka.serializers.json.KafkaJsonSchemaSerializer;
 
+import org.apache.avro.AvroRuntimeException;
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericDatumReader;
+import org.apache.avro.generic.GenericDatumWriter;
 import org.apache.avro.generic.GenericRecord;
+import org.apache.avro.io.BinaryEncoder;
 import org.apache.avro.io.Decoder;
 import org.apache.avro.io.DecoderFactory;
+import org.apache.avro.io.EncoderFactory;
 import org.apache.kafka.common.errors.SerializationException;
 import org.apache.kafka.common.serialization.BooleanSerializer;
 import org.apache.kafka.common.serialization.DoubleSerializer;
@@ -42,25 +54,31 @@ import org.apache.kafka.common.serialization.ShortSerializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.kafka.common.serialization.UUIDSerializer;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.Map;
 import java.util.UUID;
 
 class JsonPayloadConverters {
 
-    private abstract static class DefaultPayloadConverter<T> implements PayloadConverter {
+    abstract static class DefaultPayloadConverter<T> implements PayloadConverter {
 
-        private final Serializer<T> serializer;
+        // Contravariant so that serializers declared on a supertype (e.g. KafkaAvroSerializer,
+        // which is a Serializer<Object>) can be wrapped without an adapter class.
+        private final Serializer<? super T> serializer;
         private boolean isKey;
 
-        protected DefaultPayloadConverter(Serializer<T> serializer) {
+        protected DefaultPayloadConverter(Serializer<? super T> serializer) {
             this.serializer = serializer;
         }
 
         @Override
         public final void configure(Map<String, ?> configs, boolean isKey) {
-            serializer.configure(configs, isKey);
             this.isKey = isKey;
+            serializer.configure(configs, isKey);
         }
 
         @Override
@@ -76,7 +94,7 @@ class JsonPayloadConverters {
             return doSerialize(topic, fromJson(data));
         }
 
-        private byte[] doSerialize(String topic, T value) {
+        protected byte[] doSerialize(String topic, T value) {
             return serializer.serialize(topic, value);
         }
 
@@ -270,8 +288,8 @@ class JsonPayloadConverters {
 
     static class JsonPayloadConverter extends DefaultPayloadConverter<JsonNode> {
 
-        JsonPayloadConverter() {
-            super(new KafkaJsonSerializer<JsonNode>());
+        JsonPayloadConverter(Serializer<JsonNode> serializer) {
+            super(serializer);
         }
 
         @Override
@@ -283,97 +301,222 @@ class JsonPayloadConverters {
         }
     }
 
-    static class GenericRecordPayloadConverter extends DefaultPayloadConverter<GenericRecord> {
+    /**
+     * Validates the JSON payload against a local JSON Schema before publishing it as plain JSON.
+     *
+     * @see SchemaRegistryJsonPayloadConverter
+     */
+    static class LocalSchemaJsonPayloadConverter extends JsonPayloadConverter {
 
-        private static class GenericRecordSerializer implements Serializer<GenericRecord> {
+        private final JsonSchema schema;
 
-            private final KafkaAvroSerializer kafkaAvroSerializer;
+        LocalSchemaJsonPayloadConverter(File schemaFile) {
+            this(schemaFile, new KafkaJsonSerializer<>());
+        }
 
-            public GenericRecordSerializer() {
-                this.kafkaAvroSerializer = new KafkaAvroSerializer();
-            }
+        protected LocalSchemaJsonPayloadConverter(
+                File schemaFile, Serializer<JsonNode> serializer) {
+            super(serializer);
+            schema = readSchema(schemaFile);
+        }
 
-            @Override
-            public void configure(java.util.Map<String, ?> configs, boolean isKey) {
-                this.kafkaAvroSerializer.configure(configs, isKey);
-            }
-
-            @Override
-            public byte[] serialize(java.lang.String topic, GenericRecord data) {
-                if (data == null) {
-                    return null;
-                }
-                try {
-                    return this.kafkaAvroSerializer.serialize(topic, data);
-                } catch (Exception e) {
-                    throw new SerializationException("Failed to serialize GenericRecord", e);
-                }
+        private static JsonSchema readSchema(File schemaFile) {
+            try {
+                return new JsonSchema(new ObjectMapper().readTree(schemaFile));
+            } catch (IOException e) {
+                throw new RuntimeException("Failed to read JSON schema file", e);
             }
         }
 
-        private GenericDatumReader<GenericRecord> datumReader;
-        private Schema schema;
+        @Override
+        protected byte[] doSerialize(String topic, JsonNode value) {
+            try {
+                schema.validate(value);
+            } catch (Exception e) {
+                throw new SerializationException("Failed to validate JSON against schema", e);
+            }
+            return super.doSerialize(topic, toSerializable(value));
+        }
 
-        GenericRecordPayloadConverter(String schemaString) {
-            super(new GenericRecordSerializer());
-            this.schema = new Schema.Parser().parse(schemaString);
-            this.datumReader = new GenericDatumReader<>(this.schema);
-            // GenericRecord avroRecord = datumReader.read(null, decoder);
+        /**
+         * Returns the local schema the payload is validated against.
+         *
+         * @return the local {@link JsonSchema}
+         */
+        protected final JsonSchema schema() {
+            return schema;
+        }
+
+        /**
+         * Adapts the validated payload to what the wrapped serializer expects. By default the
+         * payload is passed through unchanged.
+         *
+         * @param value the validated JSON payload
+         * @return the value to hand to the serializer
+         */
+        protected JsonNode toSerializable(JsonNode value) {
+            return value;
+        }
+    }
+
+    /**
+     * Validates the JSON payload against a local JSON Schema and publishes it in the Confluent JSON
+     * Schema wire format, registering (or looking up) the local schema.
+     *
+     * <p>{@link KafkaJsonSchemaSerializer} takes no schema from its configuration: it derives the
+     * schema to register from the record it is given, and a bare {@link JsonNode} carries none.
+     * Wrapping the payload in a {@link JsonSchemaUtils#envelope} is how the local schema is
+     * supplied to the serializer: it registers that schema and writes only the payload after the
+     * wire-format header.
+     *
+     * @see LocalSchemaJsonPayloadConverter
+     */
+    static class SchemaRegistryJsonPayloadConverter extends LocalSchemaJsonPayloadConverter {
+
+        SchemaRegistryJsonPayloadConverter(File schemaFile) {
+            super(schemaFile, new KafkaJsonSchemaSerializer<>());
+        }
+
+        @Override
+        protected JsonNode toSerializable(JsonNode value) {
+            return JsonSchemaUtils.envelope(schema(), value);
+        }
+    }
+
+    /**
+     * Serializes a {@link GenericRecord} as raw Avro binary, without the Confluent wire-format
+     * header. Mirrors the consumer-side local-schema deserializer, which expects the same layout.
+     */
+    static class BinaryAvroSerializer implements Serializer<GenericRecord> {
+
+        private final EncoderFactory encoderFactory = EncoderFactory.get();
+
+        @Override
+        public byte[] serialize(String topic, GenericRecord data) {
+            if (data == null) {
+                return null;
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            // The encoder is stateful, so it must be created per call.
+            BinaryEncoder encoder = encoderFactory.binaryEncoder(out, null);
+            try {
+                new GenericDatumWriter<GenericRecord>(data.getSchema()).write(data, encoder);
+                encoder.flush();
+            } catch (IOException | AvroRuntimeException e) {
+                throw new SerializationException("Failed to serialize Avro record", e);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    static class AvroPayloadConverter extends DefaultPayloadConverter<GenericRecord> {
+
+        // Built once: GenericDatumReader is safe to share across concurrent read() calls once its
+        // schema is set.
+        private final GenericDatumReader<GenericRecord> datumReader;
+
+        AvroPayloadConverter(File schemaFile, Serializer<? super GenericRecord> serializer) {
+            super(serializer);
+            datumReader = new GenericDatumReader<>(readSchema(schemaFile));
+        }
+
+        private static Schema readSchema(File schemaFile) {
+            Schema schema;
+            try {
+                schema = new Schema.Parser().parse(schemaFile);
+            } catch (IOException | AvroRuntimeException e) {
+                throw new RuntimeException("Failed to read Avro schema file", e);
+            }
+            if (schema.getType() != Schema.Type.RECORD) {
+                throw new ConfigException(
+                        "Avro schema %s must be of type RECORD but found %s"
+                                .formatted(schemaFile.getAbsolutePath(), schema.getType()));
+            }
+            return schema;
         }
 
         @Override
         protected GenericRecord fromJson(JsonNode json) {
+            if (!json.isObject()) {
+                throw unexpectedType(json.getNodeType(), "a JSON object", isKey());
+            }
             try {
-                Decoder decoder = DecoderFactory.get().jsonDecoder(this.schema, json.toString());
+                Decoder decoder =
+                        DecoderFactory.get().jsonDecoder(datumReader.getSchema(), json.toString());
                 return datumReader.read(null, decoder);
-            } catch (IOException e) {
-                throw new SerializationException("Failed to deserialize JSON to GenericRecord", e);
+            } catch (IOException | AvroRuntimeException e) {
+                throw new SerializationException(
+                        "Failed to convert %s JSON to Avro record: %s"
+                                .formatted(isKey() ? "key" : "value", e.getMessage()),
+                        e);
             }
         }
     }
 
-    static class DynamicMessagePayloadConverter extends DefaultPayloadConverter<DynamicMessage> {
+    /**
+     * Serializes a {@link DynamicMessage} as raw Protobuf binary, without the Confluent wire-format
+     * header. Mirrors the consumer-side local-schema deserializer, which expects the same layout.
+     */
+    static class BinaryProtobufSerializer implements Serializer<DynamicMessage> {
 
-        private static class DynamicMessageSerializer implements Serializer<DynamicMessage> {
+        @Override
+        public byte[] serialize(String topic, DynamicMessage data) {
+            return data == null ? null : data.toByteArray();
+        }
+    }
 
-            private final KafkaProtobufSerializer<DynamicMessage> kafkaProtobufSerializer;
+    /**
+     * Converts the JSON payload into a {@link DynamicMessage} of the message type named in the
+     * configuration, resolved from a local binary descriptor file.
+     *
+     * @see AvroPayloadConverter
+     */
+    static class ProtobufPayloadConverter extends DefaultPayloadConverter<DynamicMessage> {
 
-            public DynamicMessageSerializer() {
-                this.kafkaProtobufSerializer = new KafkaProtobufSerializer<DynamicMessage>();
-            }
+        // Descriptors are immutable and safe to share across concurrent conversions.
+        private final Descriptor messageDescriptor;
 
-            @Override
-            public void configure(java.util.Map<String, ?> configs, boolean isKey) {
-                kafkaProtobufSerializer.configure(configs, isKey);
-            }
-
-            @Override
-            public byte[] serialize(java.lang.String topic, DynamicMessage data) {
-                if (data == null) {
-                    return null;
-                }
-                try {
-                    return this.kafkaProtobufSerializer.serialize(topic, data);
-                } catch (Exception e) {
-                    throw new SerializationException("Failed to serialize DynamicMessage", e);
-                }
-            }
+        ProtobufPayloadConverter(
+                File schemaFile,
+                String messageTypeName,
+                Serializer<? super DynamicMessage> serializer) {
+            super(serializer);
+            messageDescriptor = resolveDescriptor(schemaFile, messageTypeName);
         }
 
-        DynamicMessagePayloadConverter(String schemaString) {
-            super(new DynamicMessageSerializer());
-            // GenericRecord avroRecord = datumReader.read(null, decoder);
+        private static Descriptor resolveDescriptor(File schemaFile, String messageTypeName) {
+            Descriptor descriptor;
+            try (InputStream in = Files.newInputStream(schemaFile.toPath())) {
+                descriptor = DynamicSchema.parseFrom(in).getMessageDescriptor(messageTypeName);
+            } catch (IOException | DescriptorValidationException e) {
+                throw new RuntimeException("Failed to read Protobuf descriptor file", e);
+            }
+            // The configuration only checks that the type name is set, not that the descriptor
+            // file defines it, so a mistyped name must be caught here rather than on the first
+            // published message.
+            if (descriptor == null) {
+                throw new ConfigException(
+                        "Message type [%s] not found in descriptor file %s"
+                                .formatted(messageTypeName, schemaFile.getAbsolutePath()));
+            }
+            return descriptor;
         }
 
         @Override
         protected DynamicMessage fromJson(JsonNode json) {
-            // DynamicMessage.Builder dynamicBuilder = DynamicMessage.newBuilder((Message)null);
-
-            // // The exact same JsonFormat parser works for DynamicMessage builders
-            // JsonFormat.parser().ignoringUnknownFields().merge(json.toString(), dynamicBuilder);
-
-            // return dynamicBuilder.build();
-            return null;
+            if (!json.isObject()) {
+                throw unexpectedType(json.getNodeType(), "a JSON object", isKey());
+            }
+            DynamicMessage.Builder builder = DynamicMessage.newBuilder(messageDescriptor);
+            try {
+                JsonFormat.parser().merge(json.toString(), builder);
+                return builder.build();
+            } catch (InvalidProtocolBufferException e) {
+                throw new SerializationException(
+                        "Failed to convert %s JSON to Protobuf message: %s"
+                                .formatted(isKey() ? "key" : "value", e.getMessage()),
+                        e);
+            }
         }
     }
 }
