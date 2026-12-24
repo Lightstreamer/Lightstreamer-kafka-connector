@@ -206,54 +206,40 @@ class BrokerAuthenticationConfigsTest {
         assertThat(awsMskIamStsRegion.type()).isEqualTo(TEXT);
     }
 
-    static AuthenticationConfig authenticationConfig(
-            TestConfig config, String enableKey, String namespace) {
+    static AuthenticationConfig<WithAuthenticationTestConfig> authenticationConfig(
+            WithAuthenticationTestConfig config, String namespace) {
         if (namespace.isEmpty()) {
             // This enforces code coverage for the constructor without a namespace
-            return new AuthenticationConfig(config, enableKey);
+            return new AuthenticationConfig<>(config);
         }
-        return new AuthenticationConfig(config, enableKey, namespace);
+        return new AuthenticationConfig<>(config, namespace);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
     void shouldNotAccessToAuthenticationSettings(String namespace) {
-        String AUTH_ENABLE = "enable";
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(AUTH_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(
-                                BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
-
-        configSpec.dump();
-        AuthenticationConfig config =
+        AuthenticationConfig<WithAuthenticationTestConfig> config =
                 authenticationConfig(
-                        new TestConfig(configSpec, Map.of(AUTH_ENABLE, "false")),
-                        AUTH_ENABLE,
+                        new WithAuthenticationTestConfig(
+                                BrokerAuthenticationConfigs.spec(namespace), Map.of(), false),
                         namespace);
         assertThat(config.isEnabled()).isEqualTo(false);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
-    void shouldSpecifyAuthenticationRequiredParametersWithDefaultPlain(String namespace) {
-        String AUTH_ENABLE = "enable";
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(AUTH_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(
-                                BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
-
+    void shouldSpecifyRequiredParametersWithDefaultPlain(String namespace) {
+        ConfigsSpec configSpec = BrokerAuthenticationConfigs.spec(namespace);
         Map<String, String> updatedConfig = new HashMap<>();
-        updatedConfig.put(AUTH_ENABLE, "true");
         updatedConfig.put(namespaced(namespace, SASL_MECHANISM), "invalid");
+
         ConfigException ce =
                 assertThrows(
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -270,8 +256,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -283,8 +269,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -299,8 +285,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -312,8 +298,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -326,7 +312,8 @@ class BrokerAuthenticationConfigsTest {
         assertDoesNotThrow(
                 () ->
                         authenticationConfig(
-                                new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace));
+                                new WithAuthenticationTestConfig(configSpec, updatedConfig, true),
+                                namespace));
     }
 
     static Stream<Arguments> authenticationRequiredParameters() {
@@ -339,17 +326,9 @@ class BrokerAuthenticationConfigsTest {
 
     @ParameterizedTest
     @MethodSource("authenticationRequiredParameters")
-    void shouldSpecifyAuthenticationRequiredParametersWithSCRAM(
-            String saslMechanism, String namespace) {
-        String AUTH_ENABLE = "enable";
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(AUTH_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(
-                                BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
-
+    void shouldSpecifyRequiredParametersWithSCRAM(String saslMechanism, String namespace) {
+        ConfigsSpec configSpec = BrokerAuthenticationConfigs.spec(namespace);
         Map<String, String> updatedConfig = new HashMap<>();
-        updatedConfig.put(AUTH_ENABLE, "true");
         updatedConfig.put(namespaced(namespace, SASL_MECHANISM), saslMechanism);
 
         ConfigException ce =
@@ -357,8 +336,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -370,8 +349,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -386,8 +365,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -399,8 +378,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -413,27 +392,22 @@ class BrokerAuthenticationConfigsTest {
         assertDoesNotThrow(
                 () ->
                         authenticationConfig(
-                                new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace));
+                                new WithAuthenticationTestConfig(configSpec, updatedConfig, true),
+                                namespace));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
     void shouldGetDefaultAuthenticationSettings(String namespace) {
-        String AUTH_ENABLE = "enable";
         Map<String, String> updatedConfig = new HashMap<>();
-        updatedConfig.put(AUTH_ENABLE, "true");
         updatedConfig.put(namespaced(namespace, USERNAME), "sasl-username");
         updatedConfig.put(namespaced(namespace, PASSWORD), "sasl-password");
 
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(AUTH_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(
-                                BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
-
-        AuthenticationConfig config =
+        AuthenticationConfig<WithAuthenticationTestConfig> config =
                 authenticationConfig(
-                        new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
+                        new WithAuthenticationTestConfig(
+                                BrokerAuthenticationConfigs.spec(namespace), updatedConfig, true),
+                        namespace);
 
         Properties properties = config.properties();
         assertThat(properties)
@@ -469,9 +443,10 @@ class BrokerAuthenticationConfigsTest {
                                 .withEnabledChildConfigs(
                                         BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
 
-                AuthenticationConfig config =
+                AuthenticationConfig<WithAuthenticationTestConfig> config =
                         authenticationConfig(
-                                new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
+                                new WithAuthenticationTestConfig(configSpec, updatedConfig, true),
+                                namespace);
 
                 assertThat(config.isEnabled()).isTrue();
 
@@ -493,21 +468,15 @@ class BrokerAuthenticationConfigsTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
     void shouldOverrideAuthenticationSettingsWithIam(String namespace) {
-        String AUTH_ENABLE = "enable";
         Map<String, String> updatedConfig = new HashMap<>();
-        updatedConfig.put(AUTH_ENABLE, "true");
         updatedConfig.put(namespaced(namespace, SASL_MECHANISM), "AWS_MSK_IAM");
-        // updatedConfig.put(ENCRYPTION_ENABLE, "true");
 
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(AUTH_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(
-                                BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
+        ConfigsSpec configSpec = BrokerAuthenticationConfigs.spec(namespace);
 
-        AuthenticationConfig config =
+        AuthenticationConfig<WithAuthenticationTestConfig> config =
                 authenticationConfig(
-                        new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
+                        new WithAuthenticationTestConfig(configSpec, updatedConfig, true),
+                        namespace);
 
         assertThat(config.isEnabled()).isTrue();
 
@@ -530,8 +499,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -545,7 +514,8 @@ class BrokerAuthenticationConfigsTest {
 
         config =
                 authenticationConfig(
-                        new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
+                        new WithAuthenticationTestConfig(configSpec, updatedConfig, true),
+                        namespace);
         assertThat(config.isEnabled()).isTrue();
         // assertThat(config.authenticationMechanism()).isEqualTo(SaslMechanism.AWS_MSK_IAM);
         properties = config.properties();
@@ -568,7 +538,8 @@ class BrokerAuthenticationConfigsTest {
 
         config =
                 authenticationConfig(
-                        new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
+                        new WithAuthenticationTestConfig(configSpec, updatedConfig, true),
+                        namespace);
         assertThat(config.properties())
                 .containsExactly(
                         // CommonClientConfigs.SECURITY_PROTOCOL_CONFIG,
@@ -583,7 +554,8 @@ class BrokerAuthenticationConfigsTest {
         updatedConfig.put(namespaced(namespace, AWS_MSK_IAM_ROLE_SESSION_NAME), "sessionName");
         config =
                 authenticationConfig(
-                        new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
+                        new WithAuthenticationTestConfig(configSpec, updatedConfig, true),
+                        namespace);
         assertThat(config.properties())
                 .containsExactly(
                         // CommonClientConfigs.SECURITY_PROTOCOL_CONFIG,
@@ -598,7 +570,8 @@ class BrokerAuthenticationConfigsTest {
         updatedConfig.put(namespaced(namespace, AWS_MSK_IAM_STS_REGION), "us-west-2");
         config =
                 authenticationConfig(
-                        new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
+                        new WithAuthenticationTestConfig(configSpec, updatedConfig, true),
+                        namespace);
         assertThat(config.properties())
                 .containsExactly(
                         // CommonClientConfigs.SECURITY_PROTOCOL_CONFIG,
@@ -614,24 +587,17 @@ class BrokerAuthenticationConfigsTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
     void shouldSpecifyGssapiAuthenticationRequiredParameters(String namespace) {
-        String AUTH_ENABLE = "enable";
         Map<String, String> updatedConfig = new HashMap<>();
-        updatedConfig.put(AUTH_ENABLE, "true");
         updatedConfig.put(namespaced(namespace, SASL_MECHANISM), "GSSAPI");
-
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(AUTH_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(
-                                BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
+        ConfigsSpec configSpec = BrokerAuthenticationConfigs.spec(namespace);
 
         ConfigException ce =
                 assertThrows(
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -646,8 +612,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -662,8 +628,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -678,8 +644,8 @@ class BrokerAuthenticationConfigsTest {
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
                                         namespace));
         assertThat(ce)
                 .hasMessageThat()
@@ -692,28 +658,23 @@ class BrokerAuthenticationConfigsTest {
         assertDoesNotThrow(
                 () ->
                         authenticationConfig(
-                                new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace));
+                                new WithAuthenticationTestConfig(configSpec, updatedConfig, true),
+                                namespace));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
     void shouldGetDefaultGssapiAuthenticationSettings(String namespace) {
-        String AUTH_ENABLE = "enable";
         Map<String, String> updatedConfig = new HashMap<>();
-        updatedConfig.put(AUTH_ENABLE, "true");
         updatedConfig.put(namespaced(namespace, SASL_MECHANISM), "GSSAPI");
         updatedConfig.put(namespaced(namespace, GSSAPI_PRINCIPAL), "kafka-user");
         updatedConfig.put(namespaced(namespace, GSSAPI_KERBEROS_SERVICE_NAME), "kafka");
 
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(AUTH_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(
-                                BrokerAuthenticationConfigs.spec(namespace), AUTH_ENABLE);
-
-        AuthenticationConfig config =
+        AuthenticationConfig<WithAuthenticationTestConfig> config =
                 authenticationConfig(
-                        new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, namespace);
+                        new WithAuthenticationTestConfig(
+                                BrokerAuthenticationConfigs.spec(namespace), updatedConfig, true),
+                        namespace);
 
         Properties props = config.properties();
         assertThat(props)
@@ -728,25 +689,21 @@ class BrokerAuthenticationConfigsTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "namespace"})
-    void shouldOverrideGssapiAuthenticationSettings(String ns) {
-        String AUTH_ENABLE = "enable";
+    void shouldOverrideGssapiAuthenticationSettings(String namespace) {
         Map<String, String> updatedConfig = new HashMap<>();
-        updatedConfig.put(AUTH_ENABLE, "true");
-        updatedConfig.put(namespaced(ns, SASL_MECHANISM), "GSSAPI");
-        updatedConfig.put(namespaced(ns, GSSAPI_KERBEROS_SERVICE_NAME), "kafka");
-        updatedConfig.put(namespaced(ns, GSSAPI_PRINCIPAL), "kafka-user");
-        updatedConfig.put(namespaced(ns, GSSAPI_STORE_KEY_ENABLE), "true");
-        updatedConfig.put(namespaced(ns, GSSAPI_KEY_TAB_ENABLE), "true");
+        updatedConfig.put(namespaced(namespace, SASL_MECHANISM), "GSSAPI");
+        updatedConfig.put(namespaced(namespace, GSSAPI_KERBEROS_SERVICE_NAME), "kafka");
+        updatedConfig.put(namespaced(namespace, GSSAPI_PRINCIPAL), "kafka-user");
+        updatedConfig.put(namespaced(namespace, GSSAPI_STORE_KEY_ENABLE), "true");
+        updatedConfig.put(namespaced(namespace, GSSAPI_KEY_TAB_ENABLE), "true");
         updatedConfig.put(
-                namespaced(ns, GSSAPI_KEY_TAB_PATH), keyTabFile.toAbsolutePath().toString());
+                namespaced(namespace, GSSAPI_KEY_TAB_PATH), keyTabFile.toAbsolutePath().toString());
 
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(AUTH_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(BrokerAuthenticationConfigs.spec(ns), AUTH_ENABLE);
-
-        AuthenticationConfig config =
-                authenticationConfig(new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, ns);
+        AuthenticationConfig<WithAuthenticationTestConfig> config =
+                authenticationConfig(
+                        new WithAuthenticationTestConfig(
+                                BrokerAuthenticationConfigs.spec(namespace), updatedConfig, true),
+                        namespace);
 
         Properties props = config.properties();
         assertThat(props)
@@ -763,28 +720,24 @@ class BrokerAuthenticationConfigsTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "namespace"})
-    void shouldOverrideGssapiAuthenticationSettingsWithTicketCache(String ns) {
-        String AUTH_ENABLE = "enable";
+    void shouldOverrideGssapiAuthenticationSettingsWithTicketCache(String namespace) {
         Map<String, String> updatedConfig = new HashMap<>();
-        updatedConfig.put(AUTH_ENABLE, "true");
-        updatedConfig.put(namespaced(ns, SASL_MECHANISM), "GSSAPI");
-        updatedConfig.put(namespaced(ns, GSSAPI_KERBEROS_SERVICE_NAME), "kafka");
-        updatedConfig.put(namespaced(ns, GSSAPI_TICKET_CACHE_ENABLE), "true");
+        updatedConfig.put(namespaced(namespace, SASL_MECHANISM), "GSSAPI");
+        updatedConfig.put(namespaced(namespace, GSSAPI_KERBEROS_SERVICE_NAME), "kafka");
+        updatedConfig.put(namespaced(namespace, GSSAPI_TICKET_CACHE_ENABLE), "true");
         updatedConfig.put(
-                namespaced(ns, GSSAPI_KEY_TAB_PATH), keyTabFile.toAbsolutePath().toString());
+                namespaced(namespace, GSSAPI_KEY_TAB_PATH), keyTabFile.toAbsolutePath().toString());
 
         // The following settings should be ignored.
-        updatedConfig.put(namespaced(ns, GSSAPI_PRINCIPAL), "kafka-user");
-        updatedConfig.put(namespaced(ns, GSSAPI_STORE_KEY_ENABLE), "true");
-        updatedConfig.put(namespaced(ns, GSSAPI_KEY_TAB_ENABLE), "true");
+        updatedConfig.put(namespaced(namespace, GSSAPI_PRINCIPAL), "kafka-user");
+        updatedConfig.put(namespaced(namespace, GSSAPI_STORE_KEY_ENABLE), "true");
+        updatedConfig.put(namespaced(namespace, GSSAPI_KEY_TAB_ENABLE), "true");
 
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(AUTH_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(BrokerAuthenticationConfigs.spec(ns), AUTH_ENABLE);
-
-        AuthenticationConfig config =
-                authenticationConfig(new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, ns);
+        AuthenticationConfig<WithAuthenticationTestConfig> config =
+                authenticationConfig(
+                        new WithAuthenticationTestConfig(
+                                BrokerAuthenticationConfigs.spec(namespace), updatedConfig, true),
+                        namespace);
 
         Properties props = config.properties();
         assertThat(props)
@@ -799,107 +752,116 @@ class BrokerAuthenticationConfigsTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "namespace"})
-    void shouldNotValidateWhenKeyTabIsNotSpecified(String ns) {
-        String AUTH_ENABLE = "enable";
+    void shouldNotValidateWhenKeyTabIsNotSpecified(String namespace) {
         Map<String, String> updatedConfig = new HashMap<>();
-        updatedConfig.put(AUTH_ENABLE, "true");
-        updatedConfig.put(namespaced(ns, SASL_MECHANISM), "GSSAPI");
-        updatedConfig.put(namespaced(ns, GSSAPI_PRINCIPAL), "kafka-user");
-        updatedConfig.put(namespaced(ns, GSSAPI_KERBEROS_SERVICE_NAME), "kafka");
-        updatedConfig.put(namespaced(ns, GSSAPI_KEY_TAB_ENABLE), "true");
+        updatedConfig.put(namespaced(namespace, SASL_MECHANISM), "GSSAPI");
+        updatedConfig.put(namespaced(namespace, GSSAPI_PRINCIPAL), "kafka-user");
+        updatedConfig.put(namespaced(namespace, GSSAPI_KERBEROS_SERVICE_NAME), "kafka");
+        updatedConfig.put(namespaced(namespace, GSSAPI_KEY_TAB_ENABLE), "true");
 
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(AUTH_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(BrokerAuthenticationConfigs.spec(ns), AUTH_ENABLE);
+        ConfigsSpec configSpec = BrokerAuthenticationConfigs.spec(namespace);
 
         ConfigException ce =
                 assertThrows(
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
-                                        ns));
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
-                        "Missing required parameter [" + namespaced(ns, GSSAPI_KEY_TAB_PATH) + "]");
+                        "Missing required parameter ["
+                                + namespaced(namespace, GSSAPI_KEY_TAB_PATH)
+                                + "]");
 
-        updatedConfig.put(namespaced(ns, GSSAPI_KEY_TAB_PATH), "aFile");
+        updatedConfig.put(namespaced(namespace, GSSAPI_KEY_TAB_PATH), "aFile");
         ce =
                 assertThrows(
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
-                                        ns));
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
                         "Not found file [aFile] specified in ["
-                                + namespaced(ns, GSSAPI_KEY_TAB_PATH)
+                                + namespaced(namespace, GSSAPI_KEY_TAB_PATH)
                                 + "]");
 
         updatedConfig.put(
-                namespaced(ns, GSSAPI_KEY_TAB_PATH), keyTabFile.toAbsolutePath().toString());
+                namespaced(namespace, GSSAPI_KEY_TAB_PATH), keyTabFile.toAbsolutePath().toString());
         assertDoesNotThrow(
                 () ->
                         authenticationConfig(
-                                new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, ns));
+                                new WithAuthenticationTestConfig(configSpec, updatedConfig, true),
+                                namespace));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "ns"})
-    void shouldNotValidateWhenPrincipalIsNotSpecifiedAndNotUseTicketCache(String ns) {
-        String AUTH_ENABLE = "enable";
+    void shouldNotValidateWhenPrincipalIsNotSpecifiedAndNotUseTicketCache(String namespace) {
         Map<String, String> updatedConfig = new HashMap<>();
-        updatedConfig.put(AUTH_ENABLE, "true");
-        updatedConfig.put(namespaced(ns, SASL_MECHANISM), "GSSAPI");
-        updatedConfig.put(namespaced(ns, GSSAPI_PRINCIPAL), "kafka-user");
-        updatedConfig.put(namespaced(ns, GSSAPI_KERBEROS_SERVICE_NAME), "kafka");
-        updatedConfig.put(namespaced(ns, GSSAPI_KEY_TAB_ENABLE), "true");
+        updatedConfig.put(namespaced(namespace, SASL_MECHANISM), "GSSAPI");
+        updatedConfig.put(namespaced(namespace, GSSAPI_PRINCIPAL), "kafka-user");
+        updatedConfig.put(namespaced(namespace, GSSAPI_KERBEROS_SERVICE_NAME), "kafka");
+        updatedConfig.put(namespaced(namespace, GSSAPI_KEY_TAB_ENABLE), "true");
 
-        ConfigsSpec configSpec =
-                new ConfigsSpec()
-                        .add(AUTH_ENABLE, true, ConfType.BOOL)
-                        .withEnabledChildConfigs(BrokerAuthenticationConfigs.spec(ns), AUTH_ENABLE);
+        ConfigsSpec configSpec = BrokerAuthenticationConfigs.spec(namespace);
 
         ConfigException ce =
                 assertThrows(
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
-                                        ns));
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
-                        "Missing required parameter [" + namespaced(ns, GSSAPI_KEY_TAB_PATH) + "]");
+                        "Missing required parameter ["
+                                + namespaced(namespace, GSSAPI_KEY_TAB_PATH)
+                                + "]");
 
-        updatedConfig.put(namespaced(ns, GSSAPI_KEY_TAB_PATH), "aFile");
+        updatedConfig.put(namespaced(namespace, GSSAPI_KEY_TAB_PATH), "aFile");
         ce =
                 assertThrows(
                         ConfigException.class,
                         () ->
                                 authenticationConfig(
-                                        new TestConfig(configSpec, updatedConfig),
-                                        AUTH_ENABLE,
-                                        ns));
+                                        new WithAuthenticationTestConfig(
+                                                configSpec, updatedConfig, true),
+                                        namespace));
         assertThat(ce)
                 .hasMessageThat()
                 .isEqualTo(
                         "Not found file [aFile] specified in ["
-                                + namespaced(ns, GSSAPI_KEY_TAB_PATH)
+                                + namespaced(namespace, GSSAPI_KEY_TAB_PATH)
                                 + "]");
 
         updatedConfig.put(
-                namespaced(ns, GSSAPI_KEY_TAB_PATH), keyTabFile.toAbsolutePath().toString());
+                namespaced(namespace, GSSAPI_KEY_TAB_PATH), keyTabFile.toAbsolutePath().toString());
         assertDoesNotThrow(
-                () ->
-                        authenticationConfig(
-                                new TestConfig(configSpec, updatedConfig), AUTH_ENABLE, ns));
+                () -> new WithAuthenticationTestConfig(configSpec, updatedConfig, true), namespace);
+    }
+
+    final class WithAuthenticationTestConfig extends AbstractConfig implements WithAuthentication {
+
+        private final boolean authEnabled;
+
+        WithAuthenticationTestConfig(
+                ConfigsSpec spec, Map<String, String> configs, boolean authEnabled) {
+            super(spec, configs);
+            this.authEnabled = authEnabled;
+        }
+
+        @Override
+        public boolean isAuthenticationEnabled() {
+            return authEnabled;
+        }
     }
 }
