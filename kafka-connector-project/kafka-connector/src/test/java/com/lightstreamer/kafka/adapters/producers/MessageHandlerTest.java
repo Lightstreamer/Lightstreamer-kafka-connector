@@ -19,6 +19,8 @@ package com.lightstreamer.kafka.adapters.producers;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import com.lightstreamer.interfaces.metadata.CreditsException;
+import com.lightstreamer.interfaces.metadata.NotificationException;
 import com.lightstreamer.kafka.adapters.config.PublisherConfig;
 import com.lightstreamer.kafka.adapters.pub.messages.ClientMessage;
 import com.lightstreamer.kafka.adapters.pub.messages.ClientMessageInfo;
@@ -29,12 +31,17 @@ import com.lightstreamer.kafka.adapters.pub.messages.converters.PayloadConverter
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.CompletableFuture;
+
 public class MessageHandlerTest {
 
     @Test
-    void shouldCreateDisabledMessageHandler() {
+    void shouldCreateDisabledMessageHandler() throws CreditsException, NotificationException {
         MessageHandler handler = MessageHandler.disabled();
         assertThat(handler).isInstanceOf(DisabledMessageHandler.class);
+
+        CompletableFuture<String> sendMessage = handler.sendMessage("user", "sessionID", "message");
+        assertThat(sendMessage.isCompletedExceptionally()).isTrue();
     }
 
     @Test
