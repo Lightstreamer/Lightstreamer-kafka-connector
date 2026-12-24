@@ -209,10 +209,32 @@ public class KafkaConnectorMetadataAdapter extends MetadataProviderAdapter imple
     }
 
     /**
-     * @hidden
+     * Called by Lightstreamer Kernel to forward a message received by a user through {@code
+     * sendMessage}.
+     *
+     * <p>In this default implementation, the message is handed to the built-in publisher, which
+     * parses it as a JSON object, applies {@link #onMessagePublishing(ClientMessageInfo)}, and
+     * publishes the resulting record to the Kafka topics mapped to its destination. If the
+     * publisher is not enabled (parameter {@code publisher.enable}), the message is denied with a
+     * {@link CreditsException}.
+     *
+     * <p>Override this method to handle client messages that are not meant for Kafka, for example
+     * application-level commands. An override may decide per message whether to process it locally
+     * or to forward it to the built-in publisher by calling {@code super.notifyUserMessage(user,
+     * sessionID, message)}.
+     *
+     * @param user a user name, or {@code null} if the session is anonymous
+     * @param sessionID the ID of the session owned by the user
+     * @param message the message sent by the client
+     * @return a {@link CompletableFuture} that completes when the message has been processed, or
+     *     {@code null} to signal immediate completion
+     * @throws CreditsException if the message is not allowed or cannot be processed
+     * @throws NotificationException if something is wrong in the parameters, such as the {@code
+     *     sessionID} of a session that is not currently open
+     * @see #onMessagePublishing(ClientMessageInfo)
      */
     @Override
-    public final CompletableFuture<String> notifyUserMessage(
+    public CompletableFuture<String> notifyUserMessage(
             String user, String sessionID, String message)
             throws CreditsException, NotificationException {
         return messageHandler.sendMessage(user, sessionID, message);
