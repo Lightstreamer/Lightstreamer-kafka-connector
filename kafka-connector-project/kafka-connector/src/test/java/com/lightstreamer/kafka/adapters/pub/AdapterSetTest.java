@@ -63,6 +63,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -276,6 +277,53 @@ class AdapterSetTest {
         assertThat(closedTables).isNotNull();
         assertThat(closedTables.sessionId()).isEqualTo("sessionId");
         assertThat(closedTables.tables()).isEqualTo(tables);
+    }
+
+    @Test
+    void shouldFallBackToDefaultBehaviorWhenPublisherIsNotEnabled() throws Exception {
+        doInit();
+
+        // Same outcome as a plain MetadataProviderAdapter, which denies every message.
+        CreditsException e =
+                assertThrows(
+                        CreditsException.class,
+                        () ->
+                                connectorMetadataAdapter.notifyUserMessage(
+                                        "user", "sessionId", "any"));
+        assertThat(e.getClientErrorCode()).isEqualTo(0);
+        assertThat(e).hasMessageThat().isEqualTo("Unsupported function");
+    }
+
+    @Test
+    void shouldLetCustomAdapterHandleOrForwardUserMessages() throws Exception {
+        // notifyUserMessage is overridable so that a custom adapter can serve client messages that
+        // are not meant for Kafka, and forward the others to the built-in publisher via super.
+        class CustomAdapter extends KafkaConnectorMetadataAdapter {
+
+            @Override
+            public CompletableFuture<String> notifyUserMessage(
+                    String user, String sessionID, String message)
+                    throws CreditsException, NotificationException {
+                if (message.equals("PING")) {
+                    return CompletableFuture.completedFuture("PONG");
+                }
+                return super.notifyUserMessage(user, sessionID, message);
+            }
+        }
+        CustomAdapter customAdapter = new CustomAdapter();
+        doInit(customAdapter);
+
+        assertThat(customAdapter.notifyUserMessage("user", "sessionId", "PING").get())
+                .isEqualTo("PONG");
+
+        // The publisher is not enabled, so forwarded messages get the default denial.
+        CreditsException e =
+                assertThrows(
+                        CreditsException.class,
+                        () ->
+                                customAdapter.notifyUserMessage(
+                                        "user", "sessionId", "{\"destination\":\"d\"}"));
+        assertThat(e).hasMessageThat().isEqualTo("Unsupported function");
     }
 
     static Stream<Arguments> provideRemapItems() {
