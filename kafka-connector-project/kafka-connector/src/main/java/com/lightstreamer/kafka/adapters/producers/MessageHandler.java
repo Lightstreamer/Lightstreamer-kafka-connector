@@ -18,6 +18,7 @@
 package com.lightstreamer.kafka.adapters.producers;
 
 import com.lightstreamer.interfaces.metadata.CreditsException;
+import com.lightstreamer.interfaces.metadata.NotificationException;
 import com.lightstreamer.kafka.adapters.config.PublisherConfig;
 import com.lightstreamer.kafka.adapters.pub.messages.MessageHook;
 
@@ -29,6 +30,29 @@ import java.util.concurrent.CompletableFuture;
 public interface MessageHandler {
 
     /**
+     * Handler of the client messages received while publishing is not enabled.
+     *
+     * @see #fallback(Fallback)
+     */
+    @FunctionalInterface
+    interface Fallback {
+
+        /**
+         * Handles a message received by a user.
+         *
+         * @param user a user name, or {@code null} if the session is anonymous
+         * @param sessionID the ID of the session owned by the user
+         * @param message the message sent by the client
+         * @return a {@link CompletableFuture} that completes when the message has been processed,
+         *     or {@code null} to signal immediate completion
+         * @throws CreditsException if the message is not allowed or cannot be processed
+         * @throws NotificationException if something is wrong in the parameters
+         */
+        CompletableFuture<String> notifyUserMessage(String user, String sessionID, String message)
+                throws CreditsException, NotificationException;
+    }
+
+    /**
      * Error codes and their client-facing messages, reported to the client through {@link
      * CreditsException}.
      *
@@ -37,9 +61,6 @@ public interface MessageHandler {
      * #toCreditsException(String)}).
      */
     enum ClientError {
-
-        /** Message publishing is disabled in the configuration. */
-        PUBLISHING_DISABLED(-1, "Message publishing disabled"),
 
         /** The client message could not be parsed. */
         MALFORMED_MESSAGE(-2, "Malformed message"),
@@ -124,7 +145,8 @@ public interface MessageHandler {
         }
     }
 
-    CompletableFuture<String> sendMessage(String user, String sessionID, String message);
+    CompletableFuture<String> sendMessage(String user, String sessionID, String message)
+            throws CreditsException, NotificationException;
 
     void close();
 
@@ -132,7 +154,15 @@ public interface MessageHandler {
         return new MessagePublisher(logger, config, hook);
     }
 
-    static MessageHandler disabled() {
-        return new DisabledMessageHandler();
+    /**
+     * Creates the handler used while publishing is not enabled, which hands every message to the
+     * given fallback.
+     *
+     * @param fallback the handler of the messages, typically the default implementation inherited
+     *     from the Lightstreamer {@code MetadataProviderAdapter}
+     * @return a new {@code MessageHandler}
+     */
+    static MessageHandler fallback(Fallback fallback) {
+        return new FallbackMessageHandler(fallback);
     }
 }
