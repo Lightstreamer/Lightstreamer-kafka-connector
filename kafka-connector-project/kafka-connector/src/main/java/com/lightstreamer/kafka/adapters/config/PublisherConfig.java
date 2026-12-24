@@ -34,6 +34,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.PayloadConverterType;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType;
+import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.EnablingKey;
 import com.lightstreamer.kafka.common.config.ConfigException;
 import com.lightstreamer.kafka.common.config.DestinationConfigurations;
 
@@ -143,7 +144,12 @@ public final class PublisherConfig extends AbstractConfig
                 // Child configs for encryption and authentication
                 .withEnabledChildConfigs(EncryptionConfigs.spec(NAME_SPACE), ENCRYPTION_ENABLE)
                 .withEnabledChildConfigs(
-                        BrokerAuthenticationConfigs.spec(NAME_SPACE), AUTHENTICATION_ENABLE);
+                        BrokerAuthenticationConfigs.spec(NAME_SPACE), AUTHENTICATION_ENABLE)
+                .withEnabledChildConfigs(
+                        SchemaRegistryConfigs.spec(NAME_SPACE),
+                        EnablingKey.of(
+                                MESSAGE_KEY_PAYLOAD_CONVERTER_SCHEMA_REGISTRY_ENABLED,
+                                MESSAGE_VALUE_PAYLOAD_CONVERTER_SCHEMA_REGISTRY_ENABLED));
     }
 
     private final EncryptionConfig<PublisherConfig> encryptionConfig;
@@ -301,12 +307,25 @@ public final class PublisherConfig extends AbstractConfig
         return isKey ? getMessageKeyPayloadConverter() : getMessageValuePayloadConverter();
     }
 
+    /**
+     * Returns the local schema file configured for the key or the value payload converter.
+     *
+     * @param isKey {@code true} for the key converter, {@code false} for the value one
+     * @return the configured schema {@link File}
+     * @throws IllegalStateException if no schema path is configured; check {@link
+     *     #hasSchemaPath(boolean)} first when the schema is optional
+     */
     public File getSchemaFile(boolean isKey) {
         String schemaPathConfigKey =
                 isKey
                         ? MESSAGE_KEY_PAYLOAD_CONVERTER_SCHEMA_PATH
                         : MESSAGE_VALUE_PAYLOAD_CONVERTER_SCHEMA_PATH;
-        return Path.of(getFile(schemaPathConfigKey)).toFile();
+        String schemaPath = getFile(schemaPathConfigKey);
+        if (schemaPath == null) {
+            throw new IllegalStateException(
+                    "No schema path configured for parameter [%s]".formatted(schemaPathConfigKey));
+        }
+        return Path.of(schemaPath).toFile();
     }
 
     public boolean hasSchemaPath(boolean isKey) {
