@@ -23,9 +23,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.AvroPayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.BinaryAvroSerializer;
+import com.lightstreamer.kafka.adapters.producers.converters.AvroPayloadConverters.AvroPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.AvroPayloadConverters.BinaryAvroSerializer;
 import com.lightstreamer.kafka.common.config.ConfigException;
+
+import io.confluent.kafka.schemaregistry.ParsedSchema;
+import io.confluent.kafka.schemaregistry.avro.AvroSchema;
+import io.confluent.kafka.schemaregistry.client.SchemaRegistryClient;
+import io.confluent.kafka.schemaregistry.testutil.MockSchemaRegistry;
+import io.confluent.kafka.serializers.AbstractKafkaSchemaSerDeConfig;
+import io.confluent.kafka.serializers.KafkaAvroDeserializer;
+import io.confluent.kafka.serializers.KafkaAvroSerializer;
 
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericDatumReader;
@@ -46,6 +54,11 @@ import java.util.Map;
 class AvroPayloadConverterTest {
 
     private static final File SCHEMA_FILE = new File("src/test/resources/test_schema.avsc");
+    private static final String MOCK_SCOPE = "avro-payload-converter";
+    private static final String TOPIC = "topic";
+    // Avro JSON encoding requires union-typed fields to be wrapped with the branch name.
+    private static final String VALID_JSON =
+            "{\"firstName\":\"John\",\"lastName\":{\"string\":\"Doe\"}}";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private AvroPayloadConverter converter;
@@ -61,6 +74,13 @@ class AvroPayloadConverterTest {
     @AfterEach
     void after() {
         converter.close();
+        MockSchemaRegistry.dropScope(MOCK_SCOPE);
+    }
+
+    private static GenericRecord readRawAvro(byte[] bytes) throws IOException {
+        Schema schema = new Schema.Parser().parse(SCHEMA_FILE);
+        return new GenericDatumReader<GenericRecord>(schema)
+                .read(null, DecoderFactory.get().binaryDecoder(bytes, null));
     }
 
     @Test
@@ -90,35 +110,100 @@ class AvroPayloadConverterTest {
 
     @Test
     void shouldSerializeJsonAsRawAvroBinary() throws IOException {
-        // Avro JSON encoding requires union-typed fields to be wrapped with the branch name.
-        JsonNode json =
-                MAPPER.readTree("{\"firstName\":\"John\",\"lastName\":{\"string\":\"Doe\"}}");
+        byte[] bytes = converter.serialize(TOPIC, MAPPER.readTree(VALID_JSON));
 
-        byte[] bytes = converter.serialize("topic", json);
-
-        Schema schema = new Schema.Parser().parse(SCHEMA_FILE);
-        GenericRecord record =
-                new GenericDatumReader<GenericRecord>(schema)
-                        .read(null, DecoderFactory.get().binaryDecoder(bytes, null));
+        GenericRecord record = readRawAvro(bytes);
         assertThat(record.get("firstName")).isEqualTo(new Utf8("John"));
         assertThat(record.get("lastName")).isEqualTo(new Utf8("Doe"));
     }
 
     @Test
+    void shouldSerializeJsonInConfluentWireFormat() throws Exception {
+        converter.close();
+        converter = new AvroPayloadConverter(SCHEMA_FILE, new KafkaAvroSerializer());
+        Map<String, String> registryConfigs =
+                Map.of(
+                        AbstractKafkaSchemaSerDeConfig.SCHEMA_REGISTRY_URL_CONFIG,
+                        "mock://" + MOCK_SCOPE);
+        converter.configure(registryConfigs, false);
+
+        byte[] bytes = converter.serialize(TOPIC, MAPPER.readTree(VALID_JSON));
+
+        // Confluent wire format starts with the magic byte, and the local schema is registered.
+        assertThat(bytes[0]).isEqualTo((byte) 0);
+        SchemaRegistryClient registry = MockSchemaRegistry.getClientForScope(MOCK_SCOPE);
+        assertThat(registry.getAllSubjects()).containsExactly(TOPIC + "-value");
+        ParsedSchema registered =
+                registry.getSchemaBySubjectAndId(
+                        TOPIC + "-value",
+                        registry.getLatestSchemaMetadata(TOPIC + "-value").getId());
+        assertThat(registered.canonicalString())
+                .isEqualTo(
+                        new AvroSchema(new Schema.Parser().parse(SCHEMA_FILE)).canonicalString());
+
+        try (KafkaAvroDeserializer deserializer = new KafkaAvroDeserializer()) {
+            deserializer.configure(registryConfigs, false);
+            GenericRecord record = (GenericRecord) deserializer.deserialize(TOPIC, bytes);
+            assertThat(record.get("firstName")).isEqualTo(new Utf8("John"));
+            assertThat(record.get("lastName")).isEqualTo(new Utf8("Doe"));
+        }
+    }
+
+    @Test
+    void shouldBeUsableRightAfterConstruction() throws IOException {
+        // The schema is resolved in the constructor, so configure() adds nothing the conversion
+        // depends on when the raw binary serializer is used.
+        converter.close();
+        converter = new AvroPayloadConverter(SCHEMA_FILE, new BinaryAvroSerializer());
+
+        byte[] bytes = converter.serialize(TOPIC, MAPPER.readTree(VALID_JSON));
+
+        assertThat(readRawAvro(bytes).get("firstName")).isEqualTo(new Utf8("John"));
+    }
+
+    @Test
+    void shouldDropUnknownFields() throws IOException {
+        // Unlike JSON Schema validation and Protobuf parsing, the Avro JSON decoder ignores
+        // properties not declared in the schema.
+        JsonNode json =
+                MAPPER.readTree(
+                        "{\"firstName\":\"John\",\"lastName\":{\"string\":\"Doe\"},\"extra\":true}");
+
+        byte[] bytes = converter.serialize(TOPIC, json);
+
+        GenericRecord record = readRawAvro(bytes);
+        assertThat(record.get("firstName")).isEqualTo(new Utf8("John"));
+        assertThat(record.get("lastName")).isEqualTo(new Utf8("Doe"));
+        assertThat(record.hasField("extra")).isFalse();
+    }
+
+    @Test
     void shouldReturnNullOnNullJson() {
-        assertThat(converter.serialize("topic", null)).isNull();
+        assertThat(converter.serialize(TOPIC, null)).isNull();
     }
 
     @ParameterizedTest
     @ValueSource(
             strings = {
-                "\"a string\"",
-                "42",
+                // Missing field: schema defaults are not applied by the Avro JSON decoder.
                 "{\"firstName\":\"John\"}",
-                "{\"firstName\":42,\"lastName\":{\"string\":\"Doe\"}}"
+                // Wrong type.
+                "{\"firstName\":42,\"lastName\":{\"string\":\"Doe\"}}",
+                // Union value not wrapped with the branch name.
+                "{\"firstName\":\"John\",\"lastName\":\"Doe\"}"
             })
     void shouldFailOnJsonNotMatchingSchema(String text) throws IOException {
         JsonNode json = MAPPER.readTree(text);
-        assertThrows(SerializationException.class, () -> converter.serialize("topic", json));
+
+        SerializationException e =
+                assertThrows(SerializationException.class, () -> converter.serialize(TOPIC, json));
+        assertThat(e).hasMessageThat().startsWith("Failed to convert value JSON to Avro record");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"a string\"", "42", "[1,2]"})
+    void shouldFailOnNonObjectJson(String text) throws IOException {
+        JsonNode json = MAPPER.readTree(text);
+        assertThrows(SerializationException.class, () -> converter.serialize(TOPIC, json));
     }
 }
