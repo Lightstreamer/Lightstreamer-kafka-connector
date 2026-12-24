@@ -80,7 +80,9 @@ public final class PayloadConverters {
      * @param isKey {@code true} to create the key converter, {@code false} for the value one
      * @return the configured {@code PayloadConverter}
      * @throws IllegalArgumentException if the configured type is not supported for publishing
-     * @throws ConfigException if the schema settings required by the configured type are missing
+     * @throws ConfigException if the configured schema file cannot be used by the configured type,
+     *     such as an Avro schema whose root is not a record or a Protobuf descriptor that does not
+     *     define the configured message type
      */
     public static PayloadConverter create(
             PublisherConfig config,
