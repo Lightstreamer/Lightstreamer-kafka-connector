@@ -18,26 +18,31 @@
 package com.lightstreamer.kafka.adapters.producers.converters;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.namespaced;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.lightstreamer.kafka.adapters.config.PublisherConfig;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.AvroPayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.BooleanPayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.DefaultPayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.DoublePayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.FloatPayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.IntegerPayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.JsonPayloadConverter;
+import com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs;
+import com.lightstreamer.kafka.adapters.producers.converters.AvroPayloadConverters.AvroPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.AvroPayloadConverters.BinaryAvroSerializer;
 import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.LocalSchemaJsonPayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.LongPayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.ProtobufPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.PlainJsonPayloadConverter;
 import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.SchemaRegistryJsonPayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.ShortPayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.StringPayloadConverter;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.UUIDPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.ProtobufPayloadConverters.BinaryProtobufSerializer;
+import com.lightstreamer.kafka.adapters.producers.converters.ProtobufPayloadConverters.ProtobufPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.ScalarPayloadConverters.BooleanPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.ScalarPayloadConverters.DoublePayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.ScalarPayloadConverters.FloatPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.ScalarPayloadConverters.IntegerPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.ScalarPayloadConverters.LongPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.ScalarPayloadConverters.ShortPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.ScalarPayloadConverters.StringPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.ScalarPayloadConverters.UUIDPayloadConverter;
 import com.lightstreamer.kafka.adapters.pub.messages.converters.PayloadConverter;
 import com.lightstreamer.kafka.test_utils.PublisherMocks.FakePayloadConverter;
+
+import io.confluent.kafka.serializers.protobuf.KafkaProtobufSerializer;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -69,28 +74,20 @@ class PayloadConvertersTest {
     void shouldLookupConverter(String type, Class<?> expectedPayloadConverter) {
         for (boolean isKey : new boolean[] {true, false}) {
             PublisherConfig config =
-                    PublisherConfig.defaultConfig(
-                            isKey
-                                    ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER
-                                    : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER,
-                            type);
+                    PublisherConfig.defaultConfig(resolvePayloadConverter(isKey), type);
             PayloadConverter converter =
                     PayloadConverters.create(config, FakePayloadConverter::new, isKey);
             assertThat(converter).isInstanceOf(expectedPayloadConverter);
-            assertThat(((DefaultPayloadConverter<?>) converter).isKey()).isEqualTo(isKey);
+            assertThat(((KeyValueConverter) converter).isKeyConverter()).isEqualTo(isKey);
         }
 
         for (boolean isKey : new boolean[] {true, false}) {
             PublisherConfig config =
-                    PublisherConfig.defaultConfig(
-                            isKey
-                                    ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER
-                                    : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER,
-                            "PROVIDED");
+                    PublisherConfig.defaultConfig(resolvePayloadConverter(isKey), "PROVIDED");
             PayloadConverter converter =
                     PayloadConverters.create(config, FakePayloadConverter::new, isKey);
             assertThat(converter).isInstanceOf(FakePayloadConverter.class);
-            assertThat(((FakePayloadConverter) converter).isKey()).isEqualTo(isKey);
+            assertThat(((FakePayloadConverter) converter).isKeyConverter()).isEqualTo(isKey);
         }
     }
 
@@ -99,56 +96,84 @@ class PayloadConvertersTest {
     void shouldLookupAvroConverterWithLocalSchema(boolean isKey) {
         PublisherConfig config =
                 PublisherConfig.defaultConfig(
-                        isKey
-                                ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER
-                                : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER,
+                        resolvePayloadConverter(isKey),
                         "AVRO",
-                        isKey
-                                ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER_SCHEMA_PATH
-                                : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER_SCHEMA_PATH,
+                        resolveSchemaPath(isKey),
                         AVRO_SCHEMA_FILE);
         PayloadConverter converter =
                 PayloadConverters.create(config, FakePayloadConverter::new, isKey);
         assertThat(converter).isInstanceOf(AvroPayloadConverter.class);
-        assertThat(((DefaultPayloadConverter<?>) converter).isKey()).isEqualTo(isKey);
+        assertThat(((KeyValueConverter) converter).isKeyConverter()).isEqualTo(isKey);
+        AvroPayloadConverter avroConverter = (AvroPayloadConverter) converter;
+        assertThat(avroConverter.innerSerializer()).isInstanceOf(BinaryAvroSerializer.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldLookupAvroConverterWithLocalSchemaAndRegistry(boolean isKey) {
+        PublisherConfig config =
+                PublisherConfig.defaultConfig(
+                        resolvePayloadConverter(isKey),
+                        "AVRO",
+                        resolveSchemaPath(isKey),
+                        AVRO_SCHEMA_FILE,
+                        resolveSchemaRegistry(isKey),
+                        "true",
+                        namespaced("publisher", SchemaRegistryConfigs.URL),
+                        "http://localhost:8081");
+        PayloadConverter converter =
+                PayloadConverters.create(config, FakePayloadConverter::new, isKey);
+        assertThat(converter).isInstanceOf(AvroPayloadConverter.class);
+        AvroPayloadConverter avroConverter = (AvroPayloadConverter) converter;
+        assertThat(avroConverter.isKeyConverter()).isEqualTo(isKey);
+        assertThat(avroConverter.innerSerializer())
+                .isInstanceOf(io.confluent.kafka.serializers.KafkaAvroSerializer.class);
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void shouldLookupJsonConverterWithoutSchema(boolean isKey) {
         PublisherConfig config =
-                PublisherConfig.defaultConfig(
-                        isKey
-                                ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER
-                                : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER,
-                        "JSON");
+                PublisherConfig.defaultConfig(resolvePayloadConverter(isKey), "JSON");
         PayloadConverter converter =
                 PayloadConverters.create(config, FakePayloadConverter::new, isKey);
-        assertThat(converter).isInstanceOf(JsonPayloadConverter.class);
-        assertThat(converter).isNotInstanceOf(LocalSchemaJsonPayloadConverter.class);
-        assertThat(((DefaultPayloadConverter<?>) converter).isKey()).isEqualTo(isKey);
+        assertThat(converter).isInstanceOf(PlainJsonPayloadConverter.class);
+        assertThat(((KeyValueConverter) converter).isKeyConverter()).isEqualTo(isKey);
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void shouldLookupJsonConverterWithLocalSchema(boolean isKey) {
-        // The Schema Registry variant cannot be looked up yet: enabling the registry flag requires
-        // the publisher-level Schema Registry parameters, which are not part of the spec so far.
         PublisherConfig config =
                 PublisherConfig.defaultConfig(
-                        isKey
-                                ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER
-                                : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER,
+                        resolvePayloadConverter(isKey),
                         "JSON",
-                        isKey
-                                ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER_SCHEMA_PATH
-                                : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER_SCHEMA_PATH,
+                        resolveSchemaPath(isKey),
                         JSON_SCHEMA_FILE);
         PayloadConverter converter =
                 PayloadConverters.create(config, FakePayloadConverter::new, isKey);
         assertThat(converter).isInstanceOf(LocalSchemaJsonPayloadConverter.class);
         assertThat(converter).isNotInstanceOf(SchemaRegistryJsonPayloadConverter.class);
-        assertThat(((DefaultPayloadConverter<?>) converter).isKey()).isEqualTo(isKey);
+        assertThat(((KeyValueConverter) converter).isKeyConverter()).isEqualTo(isKey);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldLookupSchemaRegistryJsonConverterWhenRegistryEnabled(boolean isKey) {
+        PublisherConfig config =
+                PublisherConfig.defaultConfig(
+                        resolvePayloadConverter(isKey),
+                        "JSON",
+                        resolveSchemaPath(isKey),
+                        JSON_SCHEMA_FILE,
+                        resolveSchemaRegistry(isKey),
+                        "true",
+                        namespaced("publisher", SchemaRegistryConfigs.URL),
+                        "https://localhost:8081");
+        PayloadConverter converter =
+                PayloadConverters.create(config, FakePayloadConverter::new, isKey);
+        assertThat(converter).isInstanceOf(SchemaRegistryJsonPayloadConverter.class);
+        assertThat(((KeyValueConverter) converter).isKeyConverter()).isEqualTo(isKey);
     }
 
     @ParameterizedTest
@@ -156,13 +181,9 @@ class PayloadConvertersTest {
     void shouldLookupProtobufConverterWithLocalSchema(boolean isKey) {
         PublisherConfig config =
                 PublisherConfig.defaultConfig(
-                        isKey
-                                ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER
-                                : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER,
+                        resolvePayloadConverter(isKey),
                         "PROTOBUF",
-                        isKey
-                                ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER_SCHEMA_PATH
-                                : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER_SCHEMA_PATH,
+                        resolveSchemaPath(isKey),
                         PROTOBUF_DESCRIPTOR_FILE,
                         isKey
                                 ? PublisherConfig
@@ -173,7 +194,38 @@ class PayloadConvertersTest {
         PayloadConverter converter =
                 PayloadConverters.create(config, FakePayloadConverter::new, isKey);
         assertThat(converter).isInstanceOf(ProtobufPayloadConverter.class);
-        assertThat(((DefaultPayloadConverter<?>) converter).isKey()).isEqualTo(isKey);
+        ProtobufPayloadConverter protobufConverter = (ProtobufPayloadConverter) converter;
+        assertThat(protobufConverter.isKeyConverter()).isEqualTo(isKey);
+        assertThat(protobufConverter.innerSerializer())
+                .isInstanceOf(BinaryProtobufSerializer.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldLookupProtobufConverterWithKafkaProtobufSerializerWhenRegistryEnabled(
+            boolean isKey) {
+        PublisherConfig config =
+                PublisherConfig.defaultConfig(
+                        resolvePayloadConverter(isKey),
+                        "PROTOBUF",
+                        resolveSchemaPath(isKey),
+                        PROTOBUF_DESCRIPTOR_FILE,
+                        isKey
+                                ? PublisherConfig
+                                        .MESSAGE_KEY_PAYLOAD_CONVERTER_PROTOBUF_MESSAGE_TYPE
+                                : PublisherConfig
+                                        .MESSAGE_VALUE_PAYLOAD_CONVERTER_PROTOBUF_MESSAGE_TYPE,
+                        "Person",
+                        resolveSchemaRegistry(isKey),
+                        "true",
+                        namespaced("publisher", SchemaRegistryConfigs.URL),
+                        "https://localhost:8081");
+        PayloadConverter converter =
+                PayloadConverters.create(config, FakePayloadConverter::new, isKey);
+        assertThat(converter).isInstanceOf(ProtobufPayloadConverter.class);
+        ProtobufPayloadConverter protobufConverter = (ProtobufPayloadConverter) converter;
+        assertThat(protobufConverter.isKeyConverter()).isEqualTo(isKey);
+        assertThat(protobufConverter.innerSerializer()).isInstanceOf(KafkaProtobufSerializer.class);
     }
 
     @ParameterizedTest
@@ -189,5 +241,23 @@ class PayloadConvertersTest {
         assertThat(e)
                 .hasMessageThat()
                 .isEqualTo("Unsupported payload converter type for publishing: " + type);
+    }
+
+    private String resolveSchemaRegistry(boolean isKey) {
+        return isKey
+                ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER_SCHEMA_REGISTRY_ENABLED
+                : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER_SCHEMA_REGISTRY_ENABLED;
+    }
+
+    private String resolveSchemaPath(boolean isKey) {
+        return isKey
+                ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER_SCHEMA_PATH
+                : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER_SCHEMA_PATH;
+    }
+
+    private String resolvePayloadConverter(boolean isKey) {
+        return isKey
+                ? PublisherConfig.MESSAGE_KEY_PAYLOAD_CONVERTER
+                : PublisherConfig.MESSAGE_VALUE_PAYLOAD_CONVERTER;
     }
 }
