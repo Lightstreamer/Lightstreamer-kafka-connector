@@ -31,7 +31,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.annotations.VisibleForTesting;
 import com.lightstreamer.kafka.adapters.config.PublisherConfig;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonMessageCodec;
+import com.lightstreamer.kafka.adapters.producers.converters.PayloadConverters;
 import com.lightstreamer.kafka.adapters.pub.messages.ClientMessage;
 import com.lightstreamer.kafka.adapters.pub.messages.ClientMessageInfo;
 import com.lightstreamer.kafka.adapters.pub.messages.MessageHook;
@@ -161,10 +161,10 @@ class MessagePublisher implements MessageHandler {
         this.messageHook = messageHook;
 
         Serializer<JsonNode> keySerializer =
-                JsonMessageCodec.lookup(config, messageHook::createKeyConverter, true);
+                PayloadConverters.create(config, messageHook::createKeyConverter, true);
 
         Serializer<JsonNode> valueSerializer =
-                JsonMessageCodec.lookup(config, messageHook::createValueConverter, false);
+                PayloadConverters.create(config, messageHook::createValueConverter, false);
 
         Map<String, Object> producerConfig = config.producerConfigs();
         this.producer =
