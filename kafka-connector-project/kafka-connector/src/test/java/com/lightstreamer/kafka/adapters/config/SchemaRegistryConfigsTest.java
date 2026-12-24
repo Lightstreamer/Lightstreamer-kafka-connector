@@ -18,17 +18,64 @@
 package com.lightstreamer.kafka.adapters.config;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_HOSTNAME_VERIFICATION_ENABLE;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_KEYSTORE_ENABLE;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_KEYSTORE_PATH;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_KEYSTORE_TYPE;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_SSL_CIPHER_SUITES;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_SSL_ENABLED_PROTOCOLS;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_SSL_PROTOCOL;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_TRUSTSTORE_PASSWORD;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_TRUSTSTORE_PATH;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.CONFLUENT_TRUSTSTORE_TYPE;
+import static com.lightstreamer.kafka.adapters.config.SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER;
+import static com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SchemaRegistryProvider.CONFLUENT;
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType.URL;
 import static com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.namespaced;
 
+import static io.confluent.kafka.serializers.AbstractKafkaSchemaSerDeConfig.SCHEMA_REGISTRY_URL_CONFIG;
+
+import static org.apache.kafka.common.config.SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG;
+import static org.apache.kafka.common.config.SslConfigs.SSL_PROTOCOL_CONFIG;
+import static org.apache.kafka.common.config.SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.lightstreamer.kafka.adapters.config.specs.ConfigTypes.SchemaRegistryProvider;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfParameter;
 import com.lightstreamer.kafka.adapters.config.specs.ConfigsSpec.ConfType;
+import com.lightstreamer.kafka.common.config.ConfigException;
 
+import io.confluent.kafka.schemaregistry.client.SchemaRegistryClientConfig;
+
+import org.apache.kafka.common.config.SslConfigs;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+
 class SchemaRegistryConfigsTest {
+
+    private Path trustStoreFile;
+    private Path keyStoreFile;
+
+    @BeforeEach
+    void before() throws IOException {
+        trustStoreFile = Files.createTempFile("truststore", ".jks");
+        keyStoreFile = Files.createTempFile("keystore", ".p12");
+    }
+
+    @AfterEach
+    void after() throws IOException {
+        Files.deleteIfExists(trustStoreFile);
+        Files.deleteIfExists(keyStoreFile);
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "namespace"})
@@ -44,8 +91,7 @@ class SchemaRegistryConfigsTest {
         assertThat(url.defaultValue()).isNull();
         assertThat(url.type()).isEqualTo(URL);
 
-        String schemaRegistryProviderStr =
-                namespaced(namespace, SchemaRegistryConfigs.SCHEMA_REGISTRY_PROVIDER);
+        String schemaRegistryProviderStr = namespaced(namespace, SCHEMA_REGISTRY_PROVIDER);
         ConfParameter schemaRegistryProvider = configSpec.findParameter(schemaRegistryProviderStr);
         assertThat(schemaRegistryProvider.name()).isEqualTo(schemaRegistryProviderStr);
         assertThat(schemaRegistryProvider.required()).isTrue();
@@ -54,7 +100,7 @@ class SchemaRegistryConfigsTest {
         assertThat(schemaRegistryProvider.defaultValue()).isEqualTo("CONFLUENT");
         assertThat(schemaRegistryProvider.type()).isEqualTo(ConfType.SCHEMA_REGISTRY_PROVIDER);
 
-        String sslProtocolStr = namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_SSL_PROTOCOL);
+        String sslProtocolStr = namespaced(namespace, CONFLUENT_SSL_PROTOCOL);
         ConfParameter sslProtocol = configSpec.findParameter(sslProtocolStr);
         assertThat(sslProtocol.name()).isEqualTo(sslProtocolStr);
         assertThat(sslProtocol.required()).isFalse();
@@ -63,8 +109,7 @@ class SchemaRegistryConfigsTest {
         assertThat(sslProtocol.defaultValue()).isEqualTo("TLSv1.3");
         assertThat(sslProtocol.type()).isEqualTo(ConfType.SSL_PROTOCOL);
 
-        String trustStoreTypeStr =
-                namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_TRUSTSTORE_TYPE);
+        String trustStoreTypeStr = namespaced(namespace, CONFLUENT_TRUSTSTORE_TYPE);
         ConfParameter trustStoreType = configSpec.findParameter(trustStoreTypeStr);
         assertThat(trustStoreType.name()).isEqualTo(trustStoreTypeStr);
         assertThat(trustStoreType.required()).isFalse();
@@ -73,8 +118,7 @@ class SchemaRegistryConfigsTest {
         assertThat(trustStoreType.defaultValue()).isEqualTo("PKCS12");
         assertThat(trustStoreType.type()).isEqualTo(ConfType.KEYSTORE_TYPE);
 
-        String trustStorePathStr =
-                namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_TRUSTSTORE_PATH);
+        String trustStorePathStr = namespaced(namespace, CONFLUENT_TRUSTSTORE_PATH);
         ConfParameter trustStorePath = configSpec.findParameter(trustStorePathStr);
         assertThat(trustStorePath.name()).isEqualTo(trustStorePathStr);
         assertThat(trustStorePath.required()).isFalse();
@@ -83,8 +127,7 @@ class SchemaRegistryConfigsTest {
         assertThat(trustStorePath.defaultValue()).isNull();
         assertThat(trustStorePath.type()).isEqualTo(ConfType.FILE);
 
-        String trustStorePasswordStr =
-                namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_TRUSTSTORE_PASSWORD);
+        String trustStorePasswordStr = namespaced(namespace, CONFLUENT_TRUSTSTORE_PASSWORD);
         ConfParameter trustStorePassword = configSpec.findParameter(trustStorePasswordStr);
         assertThat(trustStorePassword.name()).isEqualTo(trustStorePasswordStr);
         assertThat(trustStorePassword.required()).isFalse();
@@ -94,7 +137,7 @@ class SchemaRegistryConfigsTest {
         assertThat(trustStorePassword.type()).isEqualTo(ConfType.TEXT);
 
         String enableHostNameVerificationStr =
-                namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_HOSTNAME_VERIFICATION_ENABLE);
+                namespaced(namespace, CONFLUENT_HOSTNAME_VERIFICATION_ENABLE);
         ConfParameter enableHostNameVerification =
                 configSpec.findParameter(enableHostNameVerificationStr);
         assertThat(enableHostNameVerification.name()).isEqualTo(enableHostNameVerificationStr);
@@ -104,8 +147,7 @@ class SchemaRegistryConfigsTest {
         assertThat(enableHostNameVerification.defaultValue()).isEqualTo("false");
         assertThat(enableHostNameVerification.type()).isEqualTo(ConfType.BOOL);
 
-        String sslCipherSuitesStr =
-                namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_SSL_CIPHER_SUITES);
+        String sslCipherSuitesStr = namespaced(namespace, CONFLUENT_SSL_CIPHER_SUITES);
         ConfParameter sslCipherSuites = configSpec.findParameter(sslCipherSuitesStr);
         assertThat(sslCipherSuites.name()).isEqualTo(sslCipherSuitesStr);
         assertThat(sslCipherSuites.required()).isFalse();
@@ -178,8 +220,7 @@ class SchemaRegistryConfigsTest {
         assertThat(securityProviders.defaultValue()).isNull();
         assertThat(securityProviders.type()).isEqualTo(ConfType.TEXT);
 
-        String keyStoreTypeStr =
-                namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_KEYSTORE_TYPE);
+        String keyStoreTypeStr = namespaced(namespace, CONFLUENT_KEYSTORE_TYPE);
         ConfParameter keyStoreType = configSpec.findParameter(keyStoreTypeStr);
         assertThat(keyStoreType.name()).isEqualTo(keyStoreTypeStr);
         assertThat(keyStoreType.required()).isFalse();
@@ -188,8 +229,7 @@ class SchemaRegistryConfigsTest {
         assertThat(keyStoreType.defaultValue()).isEqualTo("PKCS12");
         assertThat(keyStoreType.type()).isEqualTo(ConfType.KEYSTORE_TYPE);
 
-        String keystorePathStr =
-                namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_KEYSTORE_PATH);
+        String keystorePathStr = namespaced(namespace, CONFLUENT_KEYSTORE_PATH);
         ConfParameter keystorePath = configSpec.findParameter(keystorePathStr);
         assertThat(keystorePath.name()).isEqualTo(keystorePathStr);
         assertThat(keystorePath.required()).isTrue();
@@ -244,5 +284,752 @@ class SchemaRegistryConfigsTest {
         assertThat(azureClientSecret.mutable()).isTrue();
         assertThat(azureClientSecret.defaultValue()).isNull();
         assertThat(azureClientSecret.type()).isEqualTo(ConfType.TEXT);
+    }
+
+    static SchemaRegistryConfig<WithSchemaRegistryTestConfig> schemaRegistryConfig(
+            WithSchemaRegistryTestConfig config, String namespace) {
+        if (namespace.isEmpty()) {
+            // This enforces code coverage for the constructor without a namespace
+            return new SchemaRegistryConfig<>(config);
+        }
+        return new SchemaRegistryConfig<>(config, namespace);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "ns"})
+    void shouldGetDefaultSchemaRegistrySettings(String namespace) {
+        SchemaRegistryConfig<WithSchemaRegistryTestConfig> config =
+                schemaRegistryConfig(
+                        new WithSchemaRegistryTestConfig(
+                                SchemaRegistryConfigs.spec(namespace),
+                                Map.of(
+                                        namespaced(namespace, SchemaRegistryConfigs.URL),
+                                        "http://localhost:8080"),
+                                true),
+                        namespace);
+        assertThat(config.schemaRegistryProvider()).isEqualTo(CONFLUENT);
+        assertThat(config.schemaRegistryUrl()).isEqualTo("http://localhost:8080");
+        assertThat(config.initProperties())
+                .containsExactly(SCHEMA_REGISTRY_URL_CONFIG, "http://localhost:8080");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "ns"})
+    void shouldGetDefaultConfluentSchemaRegistryEncryptionSettings(String namespace) {
+        SchemaRegistryConfig<?> config =
+                schemaRegistryConfig(
+                        new WithSchemaRegistryTestConfig(
+                                SchemaRegistryConfigs.spec(namespace),
+                                Map.of(
+                                        namespaced(namespace, SchemaRegistryConfigs.URL),
+                                        "https://localhost:8080"),
+                                true),
+                        namespace);
+        assertThat(config.schemaRegistryUrl()).isEqualTo("https://localhost:8080");
+        assertThat(config.initProperties())
+                .containsExactly(
+                        SCHEMA_REGISTRY_URL_CONFIG,
+                        "https://localhost:8080",
+                        "schema.registry." + SSL_PROTOCOL_CONFIG,
+                        "TLSv1.3",
+                        "schema.registry." + SSL_ENABLED_PROTOCOLS_CONFIG,
+                        "TLSv1.2,TLSv1.3",
+                        "schema.registry." + SSL_TRUSTSTORE_TYPE_CONFIG,
+                        "PKCS12",
+                        "schema.registry."
+                                + SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG,
+                        "");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "ns"})
+    void shouldOverrideConfluentSchemaRegistrySettings(String namespace) {
+        Map<String, String> settings = new HashMap<>();
+
+        // Test for missing URL parameter
+        ConfigException ce =
+                assertThrows(
+                        ConfigException.class,
+                        () -> {
+                            schemaRegistryConfig(
+                                    new WithSchemaRegistryTestConfig(
+                                            SchemaRegistryConfigs.spec(namespace), settings, true),
+                                    namespace);
+                        });
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Missing required parameter ["
+                                + namespaced(namespace, SchemaRegistryConfigs.URL)
+                                + "]");
+
+        // Test for wrong/empty URL parameter
+        for (String wrongUrl : new String[] {"", "invalid-url"}) {
+            settings.put(namespaced(namespace, SchemaRegistryConfigs.URL), wrongUrl);
+            ce =
+                    assertThrows(
+                            ConfigException.class,
+                            () ->
+                                    schemaRegistryConfig(
+                                            new WithSchemaRegistryTestConfig(
+                                                    SchemaRegistryConfigs.spec(namespace),
+                                                    settings,
+                                                    true),
+                                            namespace));
+            assertThat(ce)
+                    .hasMessageThat()
+                    .isEqualTo(
+                            "Specify a valid value for parameter ["
+                                    + namespaced(namespace, SchemaRegistryConfigs.URL)
+                                    + "]");
+        }
+        // Set a valid URL to proceed with further SSL tests
+        settings.put(namespaced(namespace, SchemaRegistryConfigs.URL), "https://localhost:8080");
+
+        // Test for wrong/empty provider parameter
+        for (String wrongProvider : new String[] {"", "invalid-provider"}) {
+            settings.put(namespaced(namespace, SCHEMA_REGISTRY_PROVIDER), wrongProvider);
+            ce =
+                    assertThrows(
+                            ConfigException.class,
+                            () -> {
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace);
+                            });
+            assertThat(ce)
+                    .hasMessageThat()
+                    .isEqualTo(
+                            "Specify a valid value for parameter ["
+                                    + namespaced(namespace, SCHEMA_REGISTRY_PROVIDER)
+                                    + "]");
+        }
+        // Set a valid provider to proceed with further SSL tests
+        settings.put(namespaced(namespace, SCHEMA_REGISTRY_PROVIDER), "CONFLUENT");
+
+        // Test for wrong/empty SSL_PROTOCOL
+        for (String wrongProtocol : new String[] {"", "TLSv1.1"}) {
+            settings.put(namespaced(namespace, CONFLUENT_SSL_PROTOCOL), wrongProtocol);
+            ce =
+                    assertThrows(
+                            ConfigException.class,
+                            () ->
+                                    schemaRegistryConfig(
+                                            new WithSchemaRegistryTestConfig(
+                                                    SchemaRegistryConfigs.spec(namespace),
+                                                    settings,
+                                                    true),
+                                            namespace));
+            assertThat(ce)
+                    .hasMessageThat()
+                    .isEqualTo(
+                            "Specify a valid value for parameter ["
+                                    + namespaced(namespace, CONFLUENT_SSL_PROTOCOL)
+                                    + "]");
+        }
+        // Override SSL_PROTOCOL with a non-default value
+        settings.put(namespaced(namespace, CONFLUENT_SSL_PROTOCOL), "TLSv1.2");
+
+        // Test for empty/wrong CONFLUENT_SSL_ENABLED_PROTOCOLS
+        for (String wrongProtocols : new String[] {"", "TLSv1.1"}) {
+            settings.put(namespaced(namespace, CONFLUENT_SSL_ENABLED_PROTOCOLS), wrongProtocols);
+            ce =
+                    assertThrows(
+                            ConfigException.class,
+                            () ->
+                                    schemaRegistryConfig(
+                                            new WithSchemaRegistryTestConfig(
+                                                    SchemaRegistryConfigs.spec(namespace),
+                                                    settings,
+                                                    true),
+                                            namespace));
+            assertThat(ce)
+                    .hasMessageThat()
+                    .isEqualTo(
+                            "Specify a valid value for parameter ["
+                                    + namespaced(namespace, CONFLUENT_SSL_ENABLED_PROTOCOLS)
+                                    + "]");
+        }
+        // Override SSL_ENABLED_PROTOCOLS with a non-default value
+        settings.put(namespaced(namespace, CONFLUENT_SSL_ENABLED_PROTOCOLS), "TLSv1.2");
+
+        // Test for empty SSL_CIPHER_SUITES
+        settings.put(namespaced(namespace, CONFLUENT_SSL_CIPHER_SUITES), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter ["
+                                + namespaced(namespace, CONFLUENT_SSL_CIPHER_SUITES)
+                                + "]");
+        // Override SSL_CIPHER_SUITES with a non-empty (the default) value
+        settings.put(
+                namespaced(namespace, CONFLUENT_SSL_CIPHER_SUITES),
+                "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,TLS_RSA_WITH_AES_256_CBC_SHA");
+
+        // Test for empty/wrong ENABLE_HOSTNAME_VERIFICATION
+        for (String invalidValue : new String[] {"", "invalid"}) {
+            settings.put(
+                    namespaced(namespace, CONFLUENT_HOSTNAME_VERIFICATION_ENABLE), invalidValue);
+            ce =
+                    assertThrows(
+                            ConfigException.class,
+                            () ->
+                                    schemaRegistryConfig(
+                                            new WithSchemaRegistryTestConfig(
+                                                    SchemaRegistryConfigs.spec(namespace),
+                                                    settings,
+                                                    true),
+                                            namespace));
+            assertThat(ce)
+                    .hasMessageThat()
+                    .isEqualTo(
+                            "Specify a valid value for parameter ["
+                                    + namespaced(namespace, CONFLUENT_HOSTNAME_VERIFICATION_ENABLE)
+                                    + "]");
+        }
+        // Override ENABLE_HOSTNAME_VERIFICATION with a non-default value
+        settings.put(namespaced(namespace, CONFLUENT_HOSTNAME_VERIFICATION_ENABLE), "true");
+
+        // Test for empty TRUSTSTORE_PATH
+        settings.put(namespaced(namespace, CONFLUENT_TRUSTSTORE_PATH), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter ["
+                                + namespaced(namespace, CONFLUENT_TRUSTSTORE_PATH)
+                                + "]");
+
+        // Test for non-existent TRUSTSTORE_PATH
+        settings.put(namespaced(namespace, CONFLUENT_TRUSTSTORE_PATH), "aFile");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Not found file [aFile] specified in ["
+                                + namespaced(namespace, CONFLUENT_TRUSTSTORE_PATH)
+                                + "]");
+
+        // Override TRUSTSTORE_PATH with a valid file path
+        settings.put(
+                namespaced(namespace, CONFLUENT_TRUSTSTORE_PATH),
+                trustStoreFile.toAbsolutePath().toString());
+
+        // Test for empty/wrong TRUSTSTORE_TYPE
+        for (String type : new String[] {"", "INVALID_TYPE"}) {
+            settings.put(namespaced(namespace, CONFLUENT_TRUSTSTORE_TYPE), type);
+            ce =
+                    assertThrows(
+                            ConfigException.class,
+                            () ->
+                                    schemaRegistryConfig(
+                                            new WithSchemaRegistryTestConfig(
+                                                    SchemaRegistryConfigs.spec(namespace),
+                                                    settings,
+                                                    true),
+                                            namespace));
+            assertThat(ce)
+                    .hasMessageThat()
+                    .isEqualTo(
+                            "Specify a valid value for parameter ["
+                                    + namespaced(namespace, CONFLUENT_TRUSTSTORE_TYPE)
+                                    + "]");
+        }
+        // Override TRUSTSTORE_TYPE with a non-default valid type
+        settings.put(namespaced(namespace, CONFLUENT_TRUSTSTORE_TYPE), "JKS");
+
+        // Test for empty TRUSTSTORE_PASSWORD
+        settings.put(namespaced(namespace, CONFLUENT_TRUSTSTORE_PASSWORD), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter ["
+                                + namespaced(namespace, CONFLUENT_TRUSTSTORE_PASSWORD)
+                                + "]");
+        // Override TRUSTSTORE_PASSWORD with a non-empty value
+        settings.put(namespaced(namespace, CONFLUENT_TRUSTSTORE_PASSWORD), "truststore-password");
+
+        // Test for empty/wrong CONFLUENT_KEYSTORE_ENABLE
+        for (String value : new String[] {"", "invalid"}) {
+            settings.put(namespaced(namespace, CONFLUENT_KEYSTORE_ENABLE), value);
+            ce =
+                    assertThrows(
+                            ConfigException.class,
+                            () ->
+                                    schemaRegistryConfig(
+                                            new WithSchemaRegistryTestConfig(
+                                                    SchemaRegistryConfigs.spec(namespace),
+                                                    settings,
+                                                    true),
+                                            namespace));
+            assertThat(ce)
+                    .hasMessageThat()
+                    .isEqualTo(
+                            "Specify a valid value for parameter ["
+                                    + namespaced(namespace, CONFLUENT_KEYSTORE_ENABLE)
+                                    + "]");
+        }
+        // Override CONFLUENT_KEYSTORE_ENABLE with a valid value
+        settings.put(namespaced(namespace, CONFLUENT_KEYSTORE_ENABLE), "true");
+
+        // Since CONFLUENT_KEYSTORE_ENABLE is now set to true, the next required parameter is
+        // KEYSTORE_PATH
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Missing required parameter ["
+                                + namespaced(namespace, CONFLUENT_KEYSTORE_PATH)
+                                + "]");
+
+        // Test for empty KEYSTORE_PATH
+        settings.put(namespaced(namespace, CONFLUENT_KEYSTORE_PATH), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter ["
+                                + namespaced(namespace, CONFLUENT_KEYSTORE_PATH)
+                                + "]");
+
+        // Test for non-existent KEYSTORE_PATH
+        settings.put(namespaced(namespace, CONFLUENT_KEYSTORE_PATH), "aFile");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Not found file [aFile] specified in ["
+                                + namespaced(namespace, CONFLUENT_KEYSTORE_PATH)
+                                + "]");
+
+        // Override CONFLUENT_KEYSTORE_PATH with a valid path
+        settings.put(
+                namespaced(namespace, CONFLUENT_KEYSTORE_PATH),
+                keyStoreFile.toAbsolutePath().toString());
+
+        // Test for empty/wrong KEYSTORE_TYPE
+        for (String type : new String[] {"", "INVALID_TYPE"}) {
+            settings.put(namespaced(namespace, CONFLUENT_KEYSTORE_TYPE), type);
+            ce =
+                    assertThrows(
+                            ConfigException.class,
+                            () ->
+                                    schemaRegistryConfig(
+                                            new WithSchemaRegistryTestConfig(
+                                                    SchemaRegistryConfigs.spec(namespace),
+                                                    settings,
+                                                    true),
+                                            namespace));
+            assertThat(ce)
+                    .hasMessageThat()
+                    .isEqualTo(
+                            "Specify a valid value for parameter ["
+                                    + namespaced(namespace, CONFLUENT_KEYSTORE_TYPE)
+                                    + "]");
+        }
+        // Override CONFLUENT_KEYSTORE_TYPE with a non-default valid type
+        settings.put(namespaced(namespace, CONFLUENT_KEYSTORE_TYPE), "JKS");
+
+        // Test for empty CONFLUENT_KEYSTORE_PASSWORD
+        settings.put(namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_KEYSTORE_PASSWORD), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter ["
+                                + namespaced(
+                                        namespace,
+                                        SchemaRegistryConfigs.CONFLUENT_KEYSTORE_PASSWORD)
+                                + "]");
+        // Override CONFLUENT_KEYSTORE_PASSWORD with a non-empty value
+        settings.put(
+                namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_KEYSTORE_PASSWORD),
+                "keystore-password");
+
+        // Test for empty KEY_PASSWORD
+        settings.put(namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_KEY_PASSWORD), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter ["
+                                + namespaced(
+                                        namespace, SchemaRegistryConfigs.CONFLUENT_KEY_PASSWORD)
+                                + "]");
+        // Override CONFLUENT_KEY_PASSWORD with a non-empty value
+        settings.put(
+                namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_KEY_PASSWORD),
+                "key-password");
+
+        // Override CONFLUENT_ENABLE_BASIC_AUTHENTICATION with a valid value
+        settings.put(
+                namespaced(namespace, SchemaRegistryConfigs.CONFLUENT_ENABLE_BASIC_AUTHENTICATION),
+                "true");
+
+        // Since CONFLUENT_ENABLE_BASIC_AUTHENTICATION is now set to true, credentials are now
+        // required
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Missing required parameter ["
+                                + namespaced(
+                                        namespace,
+                                        SchemaRegistryConfigs
+                                                .CONFLUENT_BASIC_AUTHENTICATION_USER_NAME)
+                                + "]");
+
+        // Test for empty CONFLUENT_BASIC_AUTHENTICATION_USER_NAME
+        settings.put(
+                namespaced(
+                        namespace, SchemaRegistryConfigs.CONFLUENT_BASIC_AUTHENTICATION_USER_NAME),
+                "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter ["
+                                + namespaced(
+                                        namespace,
+                                        SchemaRegistryConfigs
+                                                .CONFLUENT_BASIC_AUTHENTICATION_USER_NAME)
+                                + "]");
+        // Override the empty CONFLUENT_BASIC_AUTHENTICATION_USER_NAME with a valid value
+        settings.put(
+                namespaced(
+                        namespace, SchemaRegistryConfigs.CONFLUENT_BASIC_AUTHENTICATION_USER_NAME),
+                "user");
+
+        // Test for missing CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Missing required parameter ["
+                                + namespaced(
+                                        namespace,
+                                        SchemaRegistryConfigs
+                                                .CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD)
+                                + "]");
+
+        // Test for empty CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD
+        settings.put(
+                namespaced(
+                        namespace,
+                        SchemaRegistryConfigs.CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD),
+                "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(
+                                                SchemaRegistryConfigs.spec(namespace),
+                                                settings,
+                                                true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter ["
+                                + namespaced(
+                                        namespace,
+                                        SchemaRegistryConfigs
+                                                .CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD)
+                                + "]");
+
+        // Override with valid CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD
+        settings.put(
+                namespaced(
+                        namespace,
+                        SchemaRegistryConfigs.CONFLUENT_BASIC_AUTHENTICATION_USER_PASSWORD),
+                "password");
+
+        SchemaRegistryConfig<?> config =
+                schemaRegistryConfig(
+                        new WithSchemaRegistryTestConfig(
+                                SchemaRegistryConfigs.spec(namespace), settings, true),
+                        namespace);
+
+        assertThat(config.initProperties())
+                .containsExactly(
+                        SCHEMA_REGISTRY_URL_CONFIG,
+                        "https://localhost:8080",
+                        namespaced(
+                                "schema.registry",
+                                SslConfigs.SSL_ENDPOINT_IDENTIFICATION_ALGORITHM_CONFIG),
+                        "https",
+                        namespaced("schema.registry", SslConfigs.SSL_PROTOCOL_CONFIG),
+                        "TLSv1.2",
+                        namespaced("schema.registry", SslConfigs.SSL_ENABLED_PROTOCOLS_CONFIG),
+                        "TLSv1.2",
+                        namespaced("schema.registry", SslConfigs.SSL_CIPHER_SUITES_CONFIG),
+                        "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,TLS_RSA_WITH_AES_256_CBC_SHA",
+                        namespaced("schema.registry", SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG),
+                        trustStoreFile.toAbsolutePath().toString(),
+                        namespaced("schema.registry", SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG),
+                        "JKS",
+                        namespaced("schema.registry", SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG),
+                        "truststore-password",
+                        namespaced("schema.registry", SslConfigs.SSL_KEYSTORE_LOCATION_CONFIG),
+                        keyStoreFile.toAbsolutePath().toString(),
+                        namespaced("schema.registry", SslConfigs.SSL_KEYSTORE_TYPE_CONFIG),
+                        "JKS",
+                        namespaced("schema.registry", SslConfigs.SSL_KEYSTORE_PASSWORD_CONFIG),
+                        "keystore-password",
+                        namespaced("schema.registry", SslConfigs.SSL_KEY_PASSWORD_CONFIG),
+                        "key-password",
+                        SchemaRegistryClientConfig.BASIC_AUTH_CREDENTIALS_SOURCE,
+                        "USER_INFO",
+                        SchemaRegistryClientConfig.USER_INFO_CONFIG,
+                        "user:password");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "ns"})
+    void shouldGetAzureSchemaRegistrySettings(String namespace) {
+        Map<String, String> updatedConfig = new HashMap<>();
+        updatedConfig.put(
+                namespaced(namespace, SchemaRegistryConfigs.URL), "https://localhost:8081");
+
+        ConfigsSpec spec = SchemaRegistryConfigs.spec(namespace);
+        updatedConfig.put(
+                namespaced(namespace, SCHEMA_REGISTRY_PROVIDER),
+                SchemaRegistryProvider.AZURE.toString());
+        ConfigException ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(spec, updatedConfig, true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Missing required parameter ["
+                                + namespaced(namespace, SchemaRegistryConfigs.AZURE_TENANT_ID)
+                                + "]");
+
+        updatedConfig.put(namespaced(namespace, SchemaRegistryConfigs.AZURE_TENANT_ID), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(spec, updatedConfig, true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter ["
+                                + namespaced(namespace, SchemaRegistryConfigs.AZURE_TENANT_ID)
+                                + "]");
+
+        updatedConfig.put(
+                namespaced(namespace, SchemaRegistryConfigs.AZURE_TENANT_ID),
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(spec, updatedConfig, true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Missing required parameter ["
+                                + namespaced(namespace, SchemaRegistryConfigs.AZURE_CLIENT_ID)
+                                + "]");
+
+        updatedConfig.put(namespaced(namespace, SchemaRegistryConfigs.AZURE_CLIENT_ID), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(spec, updatedConfig, true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter ["
+                                + namespaced(namespace, SchemaRegistryConfigs.AZURE_CLIENT_ID)
+                                + "]");
+        // ConnectorConfig config = ConnectorConfig.newConfig(adapterDir.toFile(), updatedConfig);
+
+        updatedConfig.put(
+                namespaced(namespace, SchemaRegistryConfigs.AZURE_CLIENT_ID), "client-id");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(spec, updatedConfig, true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Missing required parameter ["
+                                + namespaced(namespace, SchemaRegistryConfigs.AZURE_CLIENT_SECRET)
+                                + "]");
+
+        updatedConfig.put(namespaced(namespace, SchemaRegistryConfigs.AZURE_CLIENT_SECRET), "");
+        ce =
+                assertThrows(
+                        ConfigException.class,
+                        () ->
+                                schemaRegistryConfig(
+                                        new WithSchemaRegistryTestConfig(spec, updatedConfig, true),
+                                        namespace));
+        assertThat(ce)
+                .hasMessageThat()
+                .isEqualTo(
+                        "Specify a valid value for parameter ["
+                                + namespaced(namespace, SchemaRegistryConfigs.AZURE_CLIENT_SECRET)
+                                + "]");
+
+        updatedConfig.put(
+                namespaced(namespace, SchemaRegistryConfigs.AZURE_CLIENT_SECRET), "client-secret");
+        SchemaRegistryConfig<?> config =
+                schemaRegistryConfig(
+                        new WithSchemaRegistryTestConfig(spec, updatedConfig, true), namespace);
+
+        assertThat(config.schemaRegistryUrl()).isEqualTo("https://localhost:8081");
+        assertThat(config.schemaRegistryProvider()).isEqualTo(SchemaRegistryProvider.AZURE);
+        assertThat(config.azureTenantId()).isEqualTo("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        assertThat(config.azureClientId()).isEqualTo("client-id");
+        assertThat(config.azureClientSecret()).isEqualTo("client-secret");
+        assertThat(config.initProperties())
+                .containsExactly(SCHEMA_REGISTRY_URL_CONFIG, "https://localhost:8081");
+    }
+
+    final class WithSchemaRegistryTestConfig extends AbstractConfig implements WithSchemaRegistry {
+
+        private final boolean schemaRegistryEnabled;
+
+        WithSchemaRegistryTestConfig(
+                ConfigsSpec spec, Map<String, String> configs, boolean schemaRegistryEnabled) {
+            super(spec, configs);
+            this.schemaRegistryEnabled = schemaRegistryEnabled;
+        }
+
+        @Override
+        public boolean isSchemaRegistryEnabled() {
+            return schemaRegistryEnabled;
+        }
     }
 }
