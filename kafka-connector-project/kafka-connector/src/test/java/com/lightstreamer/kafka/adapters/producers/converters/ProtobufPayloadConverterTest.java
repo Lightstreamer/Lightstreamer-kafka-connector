@@ -25,8 +25,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.DynamicMessage;
 import com.lightstreamer.example.Person;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.BinaryProtobufSerializer;
-import com.lightstreamer.kafka.adapters.producers.converters.JsonPayloadConverters.ProtobufPayloadConverter;
+import com.lightstreamer.kafka.adapters.producers.converters.ProtobufPayloadConverters.BinaryProtobufSerializer;
+import com.lightstreamer.kafka.adapters.producers.converters.ProtobufPayloadConverters.ProtobufPayloadConverter;
 import com.lightstreamer.kafka.common.config.ConfigException;
 
 import io.confluent.kafka.schemaregistry.client.SchemaRegistryClient;
@@ -132,6 +132,19 @@ class ProtobufPayloadConverterTest {
     void shouldFailOnNonObjectJson(String text) throws IOException {
         JsonNode json = MAPPER.readTree(text);
         assertThrows(SerializationException.class, () -> binaryConverter().serialize(TOPIC, json));
+    }
+
+    @Test
+    void shouldFailOnUnreadableDescriptorFileAtConstruction() {
+        File missing = new File("src/test/resources/does-not-exist.desc");
+        RuntimeException e =
+                assertThrows(
+                        RuntimeException.class,
+                        () ->
+                                new ProtobufPayloadConverter(
+                                        missing, "Person", new BinaryProtobufSerializer()));
+        assertThat(e).hasMessageThat().isEqualTo("Failed to read Protobuf descriptor file");
+        assertThat(e).hasCauseThat().isInstanceOf(IOException.class);
     }
 
     @Test

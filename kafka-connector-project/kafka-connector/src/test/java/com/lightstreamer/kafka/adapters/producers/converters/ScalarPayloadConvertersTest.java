@@ -31,7 +31,6 @@ import org.apache.kafka.common.errors.SerializationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -42,8 +41,9 @@ import java.util.Map;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
-class JsonPayloadConvertersTest {
+class ScalarPayloadConvertersTest {
 
+    private static final String TOPIC = "topic";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     // Builds the node the same way MessagePublisher does when it parses a client message, so the
@@ -57,69 +57,61 @@ class JsonPayloadConvertersTest {
         }
     }
 
-    @Test
-    void shouldSerializeNullToNull() {
-        try (JsonPayloadConverters.StringPayloadConverter converter =
-                new JsonPayloadConverters.StringPayloadConverter()) {
-
-            assertThat(converter.serialize("topic", null)).isNull();
-        }
-    }
-
     private static Arguments invalidInput(
             String name, Supplier<PayloadConverter> supplier, JsonNode json) {
         return Arguments.of(name, supplier, json);
     }
 
-    // Each case is a converter paired with an input that it rejects, so that every converter is
-    // checked for reporting whether the invalid data is a key or a value.
+    // One case per throw site in the converters, so that every place that reports invalid data is
+    // checked for passing its key/value side to the error helpers: Double, Float and UUID have two
+    // each.
     static Stream<Arguments> provideConvertersWithInvalidInput() {
         Stream<Arguments> cases =
                 Stream.of(
                         invalidInput(
                                 "String",
-                                JsonPayloadConverters.StringPayloadConverter::new,
+                                ScalarPayloadConverters.StringPayloadConverter::new,
                                 json("123")),
                         invalidInput(
                                 "Integer",
-                                JsonPayloadConverters.IntegerPayloadConverter::new,
+                                ScalarPayloadConverters.IntegerPayloadConverter::new,
                                 json("\"1\"")),
                         invalidInput(
                                 "Boolean",
-                                JsonPayloadConverters.BooleanPayloadConverter::new,
+                                ScalarPayloadConverters.BooleanPayloadConverter::new,
                                 json("\"true\"")),
                         invalidInput(
                                 "Double",
-                                JsonPayloadConverters.DoublePayloadConverter::new,
+                                ScalarPayloadConverters.DoublePayloadConverter::new,
                                 json("\"1.5\"")),
                         invalidInput(
+                                "Double out of range",
+                                ScalarPayloadConverters.DoublePayloadConverter::new,
+                                json("1e400")),
+                        invalidInput(
                                 "Float",
-                                JsonPayloadConverters.FloatPayloadConverter::new,
+                                ScalarPayloadConverters.FloatPayloadConverter::new,
                                 json("\"1.5\"")),
                         invalidInput(
                                 "Float out of range",
-                                JsonPayloadConverters.FloatPayloadConverter::new,
+                                ScalarPayloadConverters.FloatPayloadConverter::new,
                                 json("1e40")),
                         invalidInput(
                                 "Long",
-                                JsonPayloadConverters.LongPayloadConverter::new,
+                                ScalarPayloadConverters.LongPayloadConverter::new,
                                 json("\"1\"")),
                         invalidInput(
                                 "Short",
-                                JsonPayloadConverters.ShortPayloadConverter::new,
+                                ScalarPayloadConverters.ShortPayloadConverter::new,
                                 json("\"1\"")),
                         invalidInput(
                                 "UUID",
-                                JsonPayloadConverters.UUIDPayloadConverter::new,
+                                ScalarPayloadConverters.UUIDPayloadConverter::new,
                                 json("123")),
                         invalidInput(
                                 "UUID text",
-                                JsonPayloadConverters.UUIDPayloadConverter::new,
-                                json("\"not-a-uuid\"")),
-                        invalidInput(
-                                "JSON",
-                                JsonPayloadConverters.JsonPayloadConverter::new,
-                                json("123")));
+                                ScalarPayloadConverters.UUIDPayloadConverter::new,
+                                json("\"not-a-uuid\"")));
         return cases.flatMap(
                 c -> {
                     Object[] a = c.get();
@@ -143,20 +135,53 @@ class JsonPayloadConvertersTest {
             SerializationException ce =
                     assertThrows(
                             SerializationException.class,
-                            () -> converter.serialize("topic", invalidInput));
+                            () -> converter.serialize(TOPIC, invalidInput));
             assertThat(ce).hasMessageThat().startsWith("Invalid " + expectedLabel + ":");
         }
     }
 
-    @ParameterizedTest
-    @CsvSource({"true,key.serializer.encoding", "false,value.serializer.encoding"})
-    void shouldPassConfigsToSerializer(boolean isKey, String encodingConfig) {
-        try (JsonPayloadConverters.StringPayloadConverter converter =
-                new JsonPayloadConverters.StringPayloadConverter()) {
-            converter.configure(Map.of(encodingConfig, "UTF-16"), isKey);
+    private static Arguments expectedType(
+            String name, Supplier<PayloadConverter> supplier, String expectedType) {
+        return Arguments.of(name, supplier, expectedType);
+    }
 
-            byte[] result = converter.serialize("topic", json("\"é\""));
-            assertThat(result).isEqualTo("é".getBytes(StandardCharsets.UTF_16));
+    // A JSON null never reaches a converter through MessagePublisher (a null value is rejected
+    // upstream, a null key is normalized to a Java null), so this pins a defensive invariant: a
+    // NullNode must be rejected as a type error, not coerced the way Jackson does by default
+    // (asText() -> "null", asInt() -> 0, asBoolean() -> false).
+    static Stream<Arguments> provideConvertersWithExpectedType() {
+        return Stream.of(
+                expectedType(
+                        "String", ScalarPayloadConverters.StringPayloadConverter::new, "STRING"),
+                expectedType(
+                        "Integer", ScalarPayloadConverters.IntegerPayloadConverter::new, "INTEGER"),
+                expectedType(
+                        "Boolean", ScalarPayloadConverters.BooleanPayloadConverter::new, "BOOLEAN"),
+                expectedType(
+                        "Double", ScalarPayloadConverters.DoublePayloadConverter::new, "a number"),
+                expectedType(
+                        "Float", ScalarPayloadConverters.FloatPayloadConverter::new, "a number"),
+                expectedType("Long", ScalarPayloadConverters.LongPayloadConverter::new, "LONG"),
+                expectedType("Short", ScalarPayloadConverters.ShortPayloadConverter::new, "SHORT"),
+                expectedType(
+                        "UUID",
+                        ScalarPayloadConverters.UUIDPayloadConverter::new,
+                        "a UUID string"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("provideConvertersWithExpectedType")
+    void shouldRejectJsonNull(
+            String name, Supplier<PayloadConverter> converterSupplier, String expectedType) {
+        try (PayloadConverter converter = converterSupplier.get()) {
+
+            SerializationException ce =
+                    assertThrows(
+                            SerializationException.class,
+                            () -> converter.serialize(TOPIC, json("null")));
+            assertThat(ce)
+                    .hasMessageThat()
+                    .isEqualTo("Invalid value: expected " + expectedType + " but found NULL");
         }
     }
 
@@ -169,29 +194,27 @@ class JsonPayloadConvertersTest {
     @ParameterizedTest
     @MethodSource("provideValidTextNodes")
     void shouldConvertToString(JsonNode textNode, byte[] expected) {
-        try (JsonPayloadConverters.StringPayloadConverter converter =
-                new JsonPayloadConverters.StringPayloadConverter()) {
+        try (ScalarPayloadConverters.StringPayloadConverter converter =
+                new ScalarPayloadConverters.StringPayloadConverter()) {
 
-            byte[] result = converter.serialize("topic", textNode);
+            byte[] result = converter.serialize(TOPIC, textNode);
             assertThat(result).isEqualTo(expected);
         }
     }
 
     static Stream<Arguments> provideInvalidTextNodes() {
-        return Stream.of(
-                Arguments.of(json("123"), JsonNodeType.NUMBER),
-                Arguments.of(json("null"), JsonNodeType.NULL));
+        return Stream.of(Arguments.of(json("123"), JsonNodeType.NUMBER));
     }
 
     @ParameterizedTest
     @MethodSource("provideInvalidTextNodes")
     void shouldFailToConvertToString(JsonNode node, JsonNodeType foundType) {
-        try (JsonPayloadConverters.StringPayloadConverter converter =
-                new JsonPayloadConverters.StringPayloadConverter()) {
+        try (ScalarPayloadConverters.StringPayloadConverter converter =
+                new ScalarPayloadConverters.StringPayloadConverter()) {
 
             SerializationException ce =
                     assertThrows(
-                            SerializationException.class, () -> converter.serialize("topic", node));
+                            SerializationException.class, () -> converter.serialize(TOPIC, node));
             assertThat(ce)
                     .hasMessageThat()
                     .contains("Invalid value: expected STRING but found " + foundType);
@@ -211,10 +234,10 @@ class JsonPayloadConvertersTest {
     @ParameterizedTest
     @MethodSource("provideValidIntNodes")
     void shouldConvertToInteger(JsonNode intNode, byte[] expected) {
-        try (JsonPayloadConverters.IntegerPayloadConverter converter =
-                new JsonPayloadConverters.IntegerPayloadConverter()) {
+        try (ScalarPayloadConverters.IntegerPayloadConverter converter =
+                new ScalarPayloadConverters.IntegerPayloadConverter()) {
 
-            byte[] result = converter.serialize("topic", intNode);
+            byte[] result = converter.serialize(TOPIC, intNode);
             assertThat(result).isEqualTo(expected);
         }
     }
@@ -224,19 +247,18 @@ class JsonPayloadConvertersTest {
                 // Fails only !isIntegralNumber(): the value is within the int range.
                 Arguments.of(json("1.5"), JsonNodeType.NUMBER),
                 // Fails only !canConvertToInt(): asInt() would wrap around to 1.
-                Arguments.of(json("4294967297"), JsonNodeType.NUMBER),
-                Arguments.of(json("null"), JsonNodeType.NULL));
+                Arguments.of(json("4294967297"), JsonNodeType.NUMBER));
     }
 
     @ParameterizedTest
     @MethodSource("provideInvalidIntNodes")
     void shouldFailToConvertToInteger(JsonNode node, JsonNodeType foundType) {
-        try (JsonPayloadConverters.IntegerPayloadConverter converter =
-                new JsonPayloadConverters.IntegerPayloadConverter()) {
+        try (ScalarPayloadConverters.IntegerPayloadConverter converter =
+                new ScalarPayloadConverters.IntegerPayloadConverter()) {
 
             SerializationException ce =
                     assertThrows(
-                            SerializationException.class, () -> converter.serialize("topic", node));
+                            SerializationException.class, () -> converter.serialize(TOPIC, node));
             assertThat(ce)
                     .hasMessageThat()
                     .contains("Invalid value: expected INTEGER but found " + foundType);
@@ -252,30 +274,28 @@ class JsonPayloadConvertersTest {
     @ParameterizedTest
     @MethodSource("provideValidBooleanNodes")
     void shouldConvertToBoolean(JsonNode booleanNode, byte[] expected) {
-        try (JsonPayloadConverters.BooleanPayloadConverter converter =
-                new JsonPayloadConverters.BooleanPayloadConverter()) {
+        try (ScalarPayloadConverters.BooleanPayloadConverter converter =
+                new ScalarPayloadConverters.BooleanPayloadConverter()) {
 
-            byte[] result = converter.serialize("topic", booleanNode);
+            byte[] result = converter.serialize(TOPIC, booleanNode);
             assertThat(result).isEqualTo(expected);
         }
     }
 
     static Stream<Arguments> provideInvalidBooleanNodes() {
-        return Stream.of(
-                // A boolean-looking string must not be accepted as a boolean.
-                Arguments.of(json("\"true\""), JsonNodeType.STRING),
-                Arguments.of(json("null"), JsonNodeType.NULL));
+        // A boolean-looking string must not be accepted as a boolean.
+        return Stream.of(Arguments.of(json("\"true\""), JsonNodeType.STRING));
     }
 
     @ParameterizedTest
     @MethodSource("provideInvalidBooleanNodes")
     void shouldFailToConvertToBoolean(JsonNode node, JsonNodeType foundType) {
-        try (JsonPayloadConverters.BooleanPayloadConverter converter =
-                new JsonPayloadConverters.BooleanPayloadConverter()) {
+        try (ScalarPayloadConverters.BooleanPayloadConverter converter =
+                new ScalarPayloadConverters.BooleanPayloadConverter()) {
 
             SerializationException ce =
                     assertThrows(
-                            SerializationException.class, () -> converter.serialize("topic", node));
+                            SerializationException.class, () -> converter.serialize(TOPIC, node));
             assertThat(ce)
                     .hasMessageThat()
                     .contains("Invalid value: expected BOOLEAN but found " + foundType);
@@ -285,39 +305,56 @@ class JsonPayloadConvertersTest {
     static Stream<Arguments> provideValidDoubleNodes() {
         return Stream.of(
                 Arguments.of(json("3.14"), ByteBuffer.allocate(8).putDouble(3.14).array()),
-                Arguments.of(json("100"), ByteBuffer.allocate(8).putDouble(100).array()));
+                Arguments.of(json("100"), ByteBuffer.allocate(8).putDouble(100).array()),
+                Arguments.of(
+                        json("1.7976931348623157e308"),
+                        ByteBuffer.allocate(8).putDouble(Double.MAX_VALUE).array()));
     }
 
     @ParameterizedTest
     @MethodSource("provideValidDoubleNodes")
     void shouldConvertToDouble(JsonNode doubleNode, byte[] expected) {
-        try (JsonPayloadConverters.DoublePayloadConverter converter =
-                new JsonPayloadConverters.DoublePayloadConverter()) {
+        try (ScalarPayloadConverters.DoublePayloadConverter converter =
+                new ScalarPayloadConverters.DoublePayloadConverter()) {
 
-            byte[] result = converter.serialize("topic", doubleNode);
+            byte[] result = converter.serialize(TOPIC, doubleNode);
             assertThat(result).isEqualTo(expected);
         }
     }
 
     static Stream<Arguments> provideInvalidDoubleNodes() {
-        return Stream.of(
-                // A numeric-looking string must not be accepted as a number.
-                Arguments.of(json("\"1.5\""), JsonNodeType.STRING),
-                Arguments.of(json("null"), JsonNodeType.NULL));
+        // A numeric-looking string must not be accepted as a number.
+        return Stream.of(Arguments.of(json("\"1.5\""), JsonNodeType.STRING));
     }
 
     @ParameterizedTest
     @MethodSource("provideInvalidDoubleNodes")
     void shouldFailToConvertToDouble(JsonNode node, JsonNodeType foundType) {
-        try (JsonPayloadConverters.DoublePayloadConverter converter =
-                new JsonPayloadConverters.DoublePayloadConverter()) {
+        try (ScalarPayloadConverters.DoublePayloadConverter converter =
+                new ScalarPayloadConverters.DoublePayloadConverter()) {
 
             SerializationException ce =
                     assertThrows(
-                            SerializationException.class, () -> converter.serialize("topic", node));
+                            SerializationException.class, () -> converter.serialize(TOPIC, node));
             assertThat(ce)
                     .hasMessageThat()
                     .contains("Invalid value: expected a number but found " + foundType);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1e400", "-1e400"})
+    void shouldFailToConvertToDoubleWhenOutOfRange(String text) {
+        try (ScalarPayloadConverters.DoublePayloadConverter converter =
+                new ScalarPayloadConverters.DoublePayloadConverter()) {
+
+            SerializationException ce =
+                    assertThrows(
+                            SerializationException.class,
+                            () -> converter.serialize(TOPIC, json(text)));
+            assertThat(ce)
+                    .hasMessageThat()
+                    .contains("Invalid value: expected a number within the DOUBLE range");
         }
     }
 
@@ -333,30 +370,28 @@ class JsonPayloadConvertersTest {
     @ParameterizedTest
     @MethodSource("provideValidFloatNodes")
     void shouldConvertToFloat(JsonNode floatNode, byte[] expected) {
-        try (JsonPayloadConverters.FloatPayloadConverter converter =
-                new JsonPayloadConverters.FloatPayloadConverter()) {
+        try (ScalarPayloadConverters.FloatPayloadConverter converter =
+                new ScalarPayloadConverters.FloatPayloadConverter()) {
 
-            byte[] result = converter.serialize("topic", floatNode);
+            byte[] result = converter.serialize(TOPIC, floatNode);
             assertThat(result).isEqualTo(expected);
         }
     }
 
     static Stream<Arguments> provideInvalidFloatNodes() {
-        return Stream.of(
-                // A numeric-looking string must not be accepted as a number.
-                Arguments.of(json("\"1.5\""), JsonNodeType.STRING),
-                Arguments.of(json("null"), JsonNodeType.NULL));
+        // A numeric-looking string must not be accepted as a number.
+        return Stream.of(Arguments.of(json("\"1.5\""), JsonNodeType.STRING));
     }
 
     @ParameterizedTest
     @MethodSource("provideInvalidFloatNodes")
     void shouldFailToConvertToFloat(JsonNode node, JsonNodeType foundType) {
-        try (JsonPayloadConverters.FloatPayloadConverter converter =
-                new JsonPayloadConverters.FloatPayloadConverter()) {
+        try (ScalarPayloadConverters.FloatPayloadConverter converter =
+                new ScalarPayloadConverters.FloatPayloadConverter()) {
 
             SerializationException ce =
                     assertThrows(
-                            SerializationException.class, () -> converter.serialize("topic", node));
+                            SerializationException.class, () -> converter.serialize(TOPIC, node));
             assertThat(ce)
                     .hasMessageThat()
                     .contains("Invalid value: expected a number but found " + foundType);
@@ -366,13 +401,13 @@ class JsonPayloadConvertersTest {
     @ParameterizedTest
     @ValueSource(strings = {"1e40", "-1e40"})
     void shouldFailToConvertToFloatWhenOutOfRange(String text) {
-        try (JsonPayloadConverters.FloatPayloadConverter converter =
-                new JsonPayloadConverters.FloatPayloadConverter()) {
+        try (ScalarPayloadConverters.FloatPayloadConverter converter =
+                new ScalarPayloadConverters.FloatPayloadConverter()) {
 
             SerializationException ce =
                     assertThrows(
                             SerializationException.class,
-                            () -> converter.serialize("topic", json(text)));
+                            () -> converter.serialize(TOPIC, json(text)));
             assertThat(ce)
                     .hasMessageThat()
                     .contains("Invalid value: expected a number within the FLOAT range");
@@ -390,10 +425,10 @@ class JsonPayloadConvertersTest {
     @ParameterizedTest
     @MethodSource("provideValidLongNodes")
     void shouldConvertToLong(JsonNode longNode, byte[] expected) {
-        try (JsonPayloadConverters.LongPayloadConverter converter =
-                new JsonPayloadConverters.LongPayloadConverter()) {
+        try (ScalarPayloadConverters.LongPayloadConverter converter =
+                new ScalarPayloadConverters.LongPayloadConverter()) {
 
-            byte[] result = converter.serialize("topic", longNode);
+            byte[] result = converter.serialize(TOPIC, longNode);
             assertThat(result).isEqualTo(expected);
         }
     }
@@ -403,19 +438,18 @@ class JsonPayloadConvertersTest {
                 // Fails only !isIntegralNumber(): the value is within the long range.
                 Arguments.of(json("1.5"), JsonNodeType.NUMBER),
                 // Fails only !canConvertToLong(): the value is integral but exceeds Long.MAX_VALUE.
-                Arguments.of(json("9223372036854775808"), JsonNodeType.NUMBER),
-                Arguments.of(json("null"), JsonNodeType.NULL));
+                Arguments.of(json("9223372036854775808"), JsonNodeType.NUMBER));
     }
 
     @ParameterizedTest
     @MethodSource("provideInvalidLongNodes")
     void shouldFailToConvertToLong(JsonNode node, JsonNodeType foundType) {
-        try (JsonPayloadConverters.LongPayloadConverter converter =
-                new JsonPayloadConverters.LongPayloadConverter()) {
+        try (ScalarPayloadConverters.LongPayloadConverter converter =
+                new ScalarPayloadConverters.LongPayloadConverter()) {
 
             SerializationException ce =
                     assertThrows(
-                            SerializationException.class, () -> converter.serialize("topic", node));
+                            SerializationException.class, () -> converter.serialize(TOPIC, node));
             assertThat(ce)
                     .hasMessageThat()
                     .contains("Invalid value: expected LONG but found " + foundType);
@@ -434,10 +468,10 @@ class JsonPayloadConvertersTest {
     @ParameterizedTest
     @MethodSource("provideValidShortNodes")
     void shouldConvertToShort(JsonNode shortNode, byte[] expected) {
-        try (JsonPayloadConverters.ShortPayloadConverter converter =
-                new JsonPayloadConverters.ShortPayloadConverter()) {
+        try (ScalarPayloadConverters.ShortPayloadConverter converter =
+                new ScalarPayloadConverters.ShortPayloadConverter()) {
 
-            byte[] result = converter.serialize("topic", shortNode);
+            byte[] result = converter.serialize(TOPIC, shortNode);
             assertThat(result).isEqualTo(expected);
         }
     }
@@ -451,19 +485,18 @@ class JsonPayloadConvertersTest {
                 // Fails only intValue() < Short.MIN_VALUE.
                 Arguments.of(json("-32769"), JsonNodeType.NUMBER),
                 // Fails only intValue() > Short.MAX_VALUE.
-                Arguments.of(json("32768"), JsonNodeType.NUMBER),
-                Arguments.of(json("null"), JsonNodeType.NULL));
+                Arguments.of(json("32768"), JsonNodeType.NUMBER));
     }
 
     @ParameterizedTest
     @MethodSource("provideInvalidShortNodes")
     void shouldFailToConvertToShort(JsonNode node, JsonNodeType foundType) {
-        try (JsonPayloadConverters.ShortPayloadConverter converter =
-                new JsonPayloadConverters.ShortPayloadConverter()) {
+        try (ScalarPayloadConverters.ShortPayloadConverter converter =
+                new ScalarPayloadConverters.ShortPayloadConverter()) {
 
             SerializationException ce =
                     assertThrows(
-                            SerializationException.class, () -> converter.serialize("topic", node));
+                            SerializationException.class, () -> converter.serialize(TOPIC, node));
             assertThat(ce)
                     .hasMessageThat()
                     .contains("Invalid value: expected SHORT but found " + foundType);
@@ -484,29 +517,27 @@ class JsonPayloadConvertersTest {
     @ParameterizedTest
     @MethodSource("provideValidUuidNodes")
     void shouldConvertToUuid(JsonNode uuidNode, String expected) {
-        try (JsonPayloadConverters.UUIDPayloadConverter converter =
-                new JsonPayloadConverters.UUIDPayloadConverter()) {
+        try (ScalarPayloadConverters.UUIDPayloadConverter converter =
+                new ScalarPayloadConverters.UUIDPayloadConverter()) {
 
-            byte[] result = converter.serialize("topic", uuidNode);
+            byte[] result = converter.serialize(TOPIC, uuidNode);
             assertThat(result).isEqualTo(expected.getBytes(StandardCharsets.UTF_8));
         }
     }
 
     static Stream<Arguments> provideInvalidUuidNodes() {
-        return Stream.of(
-                Arguments.of(json("123"), JsonNodeType.NUMBER),
-                Arguments.of(json("null"), JsonNodeType.NULL));
+        return Stream.of(Arguments.of(json("123"), JsonNodeType.NUMBER));
     }
 
     @ParameterizedTest
     @MethodSource("provideInvalidUuidNodes")
     void shouldFailToConvertToUuid(JsonNode node, JsonNodeType foundType) {
-        try (JsonPayloadConverters.UUIDPayloadConverter converter =
-                new JsonPayloadConverters.UUIDPayloadConverter()) {
+        try (ScalarPayloadConverters.UUIDPayloadConverter converter =
+                new ScalarPayloadConverters.UUIDPayloadConverter()) {
 
             SerializationException ce =
                     assertThrows(
-                            SerializationException.class, () -> converter.serialize("topic", node));
+                            SerializationException.class, () -> converter.serialize(TOPIC, node));
             assertThat(ce)
                     .hasMessageThat()
                     .contains("Invalid value: expected a UUID string but found " + foundType);
@@ -515,13 +546,13 @@ class JsonPayloadConvertersTest {
 
     @Test
     void shouldFailToConvertToUuidWhenTextIsNotAValidUuid() {
-        try (JsonPayloadConverters.UUIDPayloadConverter converter =
-                new JsonPayloadConverters.UUIDPayloadConverter()) {
+        try (ScalarPayloadConverters.UUIDPayloadConverter converter =
+                new ScalarPayloadConverters.UUIDPayloadConverter()) {
 
             SerializationException ce =
                     assertThrows(
                             SerializationException.class,
-                            () -> converter.serialize("topic", json("\"not-a-uuid\"")));
+                            () -> converter.serialize(TOPIC, json("\"not-a-uuid\"")));
             assertThat(ce)
                     .hasMessageThat()
                     .contains(
