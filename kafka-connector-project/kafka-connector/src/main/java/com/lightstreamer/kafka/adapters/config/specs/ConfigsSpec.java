@@ -349,7 +349,7 @@ public class ConfigsSpec {
             this.keys = List.copyOf(keys);
         }
 
-        public EnablingKey newNameSpaced(String ns) {
+        EnablingKey newNameSpaced(String ns) {
             return new EnablingKey(key().map(k -> namespaced(ns, k)).toList());
         }
 
