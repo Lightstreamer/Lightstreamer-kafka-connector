@@ -172,7 +172,7 @@ public class PublisherMocks {
             throw new UnsupportedOperationException("Unimplemented method 'serialize'");
         }
 
-        public boolean isKey() {
+        public boolean isKeyConverter() {
             return isKey;
         }
     }
