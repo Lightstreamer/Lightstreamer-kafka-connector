@@ -130,7 +130,13 @@ public class KafkaConnectorMetadataAdapter extends MetadataProviderAdapter imple
 
     private void configureMessageHandler() {
         if (!globalConfig.isPublisherEnabled()) {
-            messageHandler = MessageHandler.disabled();
+            // Without the publisher, client messages get the behavior of the inherited default
+            // implementation, as in a plain MetadataProviderAdapter. The call must go through
+            // super: dispatching to this.notifyUserMessage would loop back into the handler.
+            messageHandler =
+                    MessageHandler.fallback(
+                            (user, sessionID, message) ->
+                                    super.notifyUserMessage(user, sessionID, message));
         } else {
             messageHandler = MessageHandler.create(logger, globalConfig.getPublisherConfig(), this);
         }
@@ -215,8 +221,8 @@ public class KafkaConnectorMetadataAdapter extends MetadataProviderAdapter imple
      * <p>In this default implementation, the message is handed to the built-in publisher, which
      * parses it as a JSON object, applies {@link #onMessagePublishing(ClientMessageInfo)}, and
      * publishes the resulting record to the Kafka topics mapped to its destination. If the
-     * publisher is not enabled (parameter {@code publisher.enable}), the message is denied with a
-     * {@link CreditsException}.
+     * publisher is not enabled (parameter {@code publisher.enable}), the message is handled as by
+     * the default implementation of {@link MetadataProviderAdapter}, which denies it.
      *
      * <p>Override this method to handle client messages that are not meant for Kafka, for example
      * application-level commands. An override may decide per message whether to process it locally
